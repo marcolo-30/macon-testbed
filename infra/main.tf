@@ -1,0 +1,70 @@
+locals {
+  generated  = "${path.module}/.generated"
+  config     = "${local.generated}/k3d-${var.cluster_name}.yaml"
+  kubeconfig = "${local.generated}/kubeconfig-${var.cluster_name}.yaml"
+}
+
+# k3d cluster definition: 1 control plane + N workers on the shared Docker network
+resource "local_file" "k3d_config" {
+  filename = local.config
+  content  = <<-EOT
+    apiVersion: k3d.io/v1alpha5
+    kind: Simple
+    metadata:
+      name: ${var.cluster_name}
+    servers: 1
+    agents: ${length(var.workers)}
+    network: ${var.docker_network}
+    options:
+      k3s:
+        extraArgs:
+          - arg: --disable=traefik
+            nodeFilters: ["server:*"]
+  EOT
+}
+
+# Create / destroy the cluster through the k3d CLI
+resource "null_resource" "cluster" {
+  triggers = {
+    name   = var.cluster_name
+    config = local_file.k3d_config.content_sha256
+  }
+
+  provisioner "local-exec" {
+    command = "k3d cluster create --config ${local.config} && k3d kubeconfig get ${var.cluster_name} > ${local.kubeconfig}"
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "k3d cluster delete ${self.triggers.name}"
+  }
+}
+
+output "kubeconfig" {
+  description = "Path to the generated kubeconfig."
+  value       = local.kubeconfig
+}
+
+# Per-worker resource limits (Docker cgroups) and continuum labels
+resource "null_resource" "worker" {
+  count      = length(var.workers)
+  depends_on = [null_resource.cluster]
+
+  triggers = {
+    tier   = var.workers[count.index].tier
+    cpus   = var.workers[count.index].cpus
+    memory = var.workers[count.index].memory
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      docker update --cpus ${var.workers[count.index].cpus} \
+        --memory ${var.workers[count.index].memory} \
+        --memory-swap ${var.workers[count.index].memory} \
+        k3d-${var.cluster_name}-agent-${count.index}
+      kubectl --kubeconfig ${local.kubeconfig} label node \
+        k3d-${var.cluster_name}-agent-${count.index} \
+        continuum/tier=${var.workers[count.index].tier} continuum/type=sim --overwrite
+    EOT
+  }
+}

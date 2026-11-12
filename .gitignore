@@ -1,0 +1,12 @@
+.env
+results/*
+!results/.gitkeep
+backups/
+*.kubeconfig
+__pycache__/
+
+# Terraform
+infra/.terraform/
+infra/.generated/
+*.tfstate
+*.tfstate.*

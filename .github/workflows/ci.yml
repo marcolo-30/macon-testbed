@@ -1,0 +1,19 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose válido
+        run: cp .env.example .env && docker compose config -q
+      - name: otel config válida
+        run: |
+          docker run --rm -v "$PWD/otel-collector/config.yaml:/c.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.116.1 validate --config=/c.yaml
+      - name: prometheus config válida
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/prometheus:/p:ro" \
+            prom/prometheus:v3.0.1 check config /p/prometheus.yml
+      - name: yamllint
+        run: pip install yamllint && yamllint -d "{extends: relaxed, rules: {line-length: disable}}" .

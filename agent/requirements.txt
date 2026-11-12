@@ -1,0 +1,4 @@
+spade
+kubernetes
+opentelemetry-sdk
+opentelemetry-exporter-otlp

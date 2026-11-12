@@ -1,0 +1,86 @@
+# MANAGEMENT PLANE — everything that must survive between experiments lives in named volumes.
+name: macon
+
+services:
+  ejabberd:
+    build: ./ejabberd
+    restart: unless-stopped
+    environment:
+      XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
+    ports:
+      - "5222:5222"   # XMPP c2s (SPADE)
+      - "5280:5280"   # web admin + /metrics
+    volumes:
+      - ./ejabberd/ejabberd.yml:/home/ejabberd/conf/ejabberd.yml:ro
+      - ejabberd-db:/home/ejabberd/database
+    healthcheck:
+      test: ["CMD", "/home/ejabberd/bin/ejabberdctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:${OTELCOL_VERSION:-latest}
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - "4317:4317"   # OTLP gRPC (k3d pods reach it via host.k3d.internal)
+      - "4318:4318"   # OTLP HTTP
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION:-latest}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d
+      - --web.enable-admin-api        # allows per-experiment snapshots
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: [otel-collector, ejabberd]
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro   # dashboards as code (in git)
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+
+  # Your SPADE agent: `docker compose --profile agent up -d --build`
+  agent:
+    profiles: ["agent"]
+    build: ./agent
+    restart: unless-stopped
+    environment:
+      XMPP_SERVER: ejabberd
+      XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
+      OTLP_ENDPOINT: http://otel-collector:4317
+      RESULTS_DIR: /results
+      KUBECONFIG: /kube/config
+    volumes:
+      - ./results:/results                 # bind mount: results visible on the host
+      - agent-data:/data                   # agent internal state
+      - ${KUBECONFIG_HOST:-./k8s/kubeconfig}:/kube/config:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      ejabberd:
+        condition: service_healthy
+
+volumes:
+  ejabberd-db:
+  prometheus-data:
+  grafana-data:
+  agent-data:

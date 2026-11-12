@@ -1,0 +1,85 @@
+# Minimal configuration for the testbed (no TLS, open in-band registration for SPADE auto_register).
+# DO NOT use this configuration outside a test network.
+hosts:
+  - macon.local          # must match XMPP_DOMAIN
+
+loglevel: info
+
+listen:
+  - port: 5222
+    ip: "::"
+    module: ejabberd_c2s
+    max_stanza_size: 262144
+    shaper: c2s_shaper
+    access: c2s
+  - port: 5280
+    ip: "::"
+    module: ejabberd_http
+    request_handlers:
+      /admin: ejabberd_web_admin
+      /api: mod_http_api
+      /metrics: mod_prometheus
+
+auth_method: internal
+
+acl:
+  admin:
+    user:
+      - "admin@macon.local"
+  loopback:
+    ip:
+      - 127.0.0.0/8
+      - ::1/128
+
+access_rules:
+  local:
+    allow: all
+  c2s:
+    allow: all
+  register:
+    allow: all
+  configure:
+    allow: admin
+
+shaper:
+  normal:
+    rate: 3000
+    burst_size: 20000
+  fast: 100000
+
+shaper_rules:
+  max_user_sessions: 10
+  max_user_offline_messages:
+    5000: admin
+    100: all
+  c2s_shaper:
+    none: admin
+    normal: all
+
+api_permissions:
+  "console commands":
+    from:
+      - ejabberd_ctl
+    who: all
+    what: "*"
+  "admin access":
+    who:
+      access:
+        allow:
+          acl: loopback
+          acl: admin
+    what:
+      - "*"
+      - "!stop"
+      - "!start"
+
+modules:
+  mod_disco: {}
+  mod_roster:
+    versioning: true
+  mod_ping: {}
+  mod_offline:
+    access_max_user_messages: max_user_offline_messages
+  mod_register:
+    access: register
+  mod_prometheus: {}
