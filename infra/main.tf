@@ -68,3 +68,12 @@ resource "null_resource" "worker" {
     EOT
   }
 }
+
+# Keep workloads off the control plane
+resource "null_resource" "server_taint" {
+  depends_on = [null_resource.cluster]
+
+  provisioner "local-exec" {
+    command = "kubectl --kubeconfig ${local.kubeconfig} taint node k3d-${var.cluster_name}-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule --overwrite"
+  }
+}
