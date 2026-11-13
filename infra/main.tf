@@ -77,3 +77,26 @@ resource "null_resource" "server_taint" {
     command = "kubectl --kubeconfig ${local.kubeconfig} taint node k3d-${var.cluster_name}-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule --overwrite"
   }
 }
+
+# Pin k3s system pods (CoreDNS, metrics-server, local-path-provisioner)
+# to the control plane so the edge/fog/cloud workers stay clean for experiments
+resource "null_resource" "system_pods" {
+  depends_on = [null_resource.cluster, null_resource.server_taint]
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      for d in coredns local-path-provisioner metrics-server; do
+        # Wait (up to ~2 min) for k3s to create the deployment
+        for i in $(seq 1 60); do
+          kubectl --kubeconfig ${local.kubeconfig} -n kube-system get deployment "$d" >/dev/null 2>&1 && break
+          sleep 2
+        done
+        kubectl --kubeconfig ${local.kubeconfig} -n kube-system patch deployment "$d" --type merge -p '{
+          "spec": {"template": {"spec": {
+            "nodeSelector": {"node-role.kubernetes.io/control-plane": "true"},
+            "tolerations": [{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}]
+          }}}}'
+      done
+    EOT
+  }
+}
