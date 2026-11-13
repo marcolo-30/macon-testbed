@@ -16,12 +16,13 @@ down:          ## Stop containers, KEEP volumes
 nuke:          ## Delete EVERYTHING including volumes (asks for confirmation)
 	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose down -v
 
-cluster-up: preflight  ## Plane under test
-	k3d cluster create --config k8s/k3d-config.yaml
-	kubectl apply -f k8s/base/otel-agent.yaml
+cluster-up: preflight  ## Plane under test (Terraform + k3d)
+	terraform -chdir=infra init -input=false
+	terraform -chdir=infra apply -auto-approve -input=false
+	@echo "Kubeconfig: infra/.generated/kubeconfig-continuum.yaml"
 
-cluster-down:
-	k3d cluster delete macon
+cluster-down:  ## Destroy the plane under test
+	terraform -chdir=infra destroy -auto-approve -input=false
 
 bootstrap:     ## Create XMPP accounts (idempotent)
 	./scripts/bootstrap.sh

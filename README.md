@@ -122,3 +122,26 @@ For SPADE in this testbed use `await agent.start(auto_register=True)` and `verif
 ## Security note
 
 The default ejabberd config has no TLS and open in-band registration. It is meant for an isolated test machine, **not** for production or a public network.
+
+## Project status
+
+**Current version:** `v0.1.0` (2026-11-13)
+
+| Tag | Milestone | Status |
+|---|---|---|
+| `v0.1.0` | Management plane + k3d cluster with edge/fog/cloud workers (Terraform) | Done |
+| `v0.2.0` | Per-tier network latency, connected planes, node metrics in Grafana | Planned |
+| `v0.3.0` | Test application with QoS + load generator | Planned |
+| `v0.4.0` | Adapted MACON agent + migration actuator | Planned |
+| `v1.0.0` | First complete, reproducible experiment (paper release) | Planned |
+
+**What works in v0.1.0**
+
+- Management plane running with Docker Compose.
+- k3d cluster created with Terraform (`infra/`): 1 control plane and 3 workers (`edge`, `fog`, `cloud`) with different CPU/memory limits, labeled `continuum/tier`.
+- Control plane tainted; k3s system pods (CoreDNS, metrics-server, local-path-provisioner) pinned to it.
+
+**Known limitations**
+
+- The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
+- All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
