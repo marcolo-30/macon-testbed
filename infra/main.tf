@@ -133,3 +133,21 @@ resource "null_resource" "netem" {
     command = "${abspath("${path.module}/../scripts/netem-apply.sh")} k3d-${var.cluster_name}-agent-${count.index} ${join(" ", local.netem_specs["k3d-${var.cluster_name}-agent-${count.index}"])}"
   }
 }
+
+# Per-node OpenTelemetry agent (DaemonSet): kubelet metrics -> management-plane Collector.
+# Re-applied whenever the cluster is recreated or the manifest changes.
+resource "null_resource" "otel_agent" {
+  depends_on = [null_resource.cluster, null_resource.system_pods, null_resource.worker]
+
+  triggers = {
+    cluster_id = null_resource.cluster.id
+    manifest   = filesha256("${path.module}/../k8s/base/otel-agent.yaml")
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      kubectl --kubeconfig ${local.kubeconfig} apply -f ${abspath("${path.module}/../k8s/base/otel-agent.yaml")}
+      kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent --timeout=180s
+    EOT
+  }
+}
