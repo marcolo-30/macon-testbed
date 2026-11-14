@@ -24,3 +24,19 @@ variable "workers" {
     { tier = "cloud", cpus = 4, memory = "4g" },
   ]
 }
+
+variable "links" {
+  description = "Network profile between tiers. Each end applies rtt_ms / 2 as egress delay; jitter_ms and loss_pct are applied per direction."
+  type = list(object({
+    a         = string
+    b         = string
+    rtt_ms    = number
+    jitter_ms = number
+    loss_pct  = number
+  }))
+  default = [
+    { a = "edge", b = "fog", rtt_ms = 10, jitter_ms = 1, loss_pct = 0.5 },
+    { a = "fog", b = "cloud", rtt_ms = 40, jitter_ms = 2, loss_pct = 0.05 },
+    { a = "edge", b = "cloud", rtt_ms = 50, jitter_ms = 5, loss_pct = 0.5 },
+  ]
+}

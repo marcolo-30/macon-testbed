@@ -100,3 +100,36 @@ resource "null_resource" "system_pods" {
     EOT
   }
 }
+
+locals {
+  # tier -> k3d node container name (workers[i] is agent-i)
+  tier_node = { for i, w in var.workers : w.tier => "k3d-${var.cluster_name}-agent-${i}" }
+
+  # node container -> list of "peer:delay_ms:jitter_ms:loss_pct" specs
+  netem_specs = {
+    for tier, node in local.tier_node : node => [
+      for l in var.links :
+      "${local.tier_node[l.a == tier ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}"
+      if l.a == tier || l.b == tier
+    ]
+  }
+}
+
+# Per-destination network impairments (tc netem) between continuum tiers.
+# Re-runs whenever the cluster is recreated or the link profile changes.
+resource "null_resource" "netem" {
+  count      = length(var.workers)
+  depends_on = [null_resource.cluster, null_resource.worker]
+
+  triggers = {
+    cluster_id = null_resource.cluster.id
+    specs      = join(" ", local.netem_specs["k3d-${var.cluster_name}-agent-${count.index}"])
+  }
+
+  provisioner "local-exec" {
+    environment = {
+      DOCKER_NETWORK = var.docker_network
+    }
+    command = "${abspath("${path.module}/../scripts/netem-apply.sh")} k3d-${var.cluster_name}-agent-${count.index} ${join(" ", local.netem_specs["k3d-${var.cluster_name}-agent-${count.index}"])}"
+  }
+}
