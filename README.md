@@ -125,23 +125,84 @@ The default ejabberd config has no TLS and open in-band registration. It is mean
 
 ## Project status
 
-**Current version:** `v0.1.0` (2026-11-13)
+**Current version:** `v0.2.0` (2026-11-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
 | `v0.1.0` | Management plane + k3d cluster with edge/fog/cloud workers (Terraform) | Done |
-| `v0.2.0` | Per-tier network latency, connected planes, node metrics in Grafana | Planned |
-| `v0.3.0` | Test application with QoS + load generator | Planned |
+| `v0.2.0` | Per-tier network latency, connected planes, node metrics by tier in Grafana | Done |
+| `v0.3.0` | Test application with QoS (measured latency in Grafana) + load generator | Planned |
 | `v0.4.0` | Adapted MACON agent + migration actuator | Planned |
 | `v1.0.0` | First complete, reproducible experiment (paper release) | Planned |
 
-**What works in v0.1.0**
+**What works in v0.2.0**
 
 - Management plane running with Docker Compose.
-- k3d cluster created with Terraform (`infra/`): 1 control plane and 3 workers (`edge`, `fog`, `cloud`) with different CPU/memory limits, labeled `continuum/tier`.
-- Control plane tainted; k3s system pods (CoreDNS, metrics-server, local-path-provisioner) pinned to it.
+- Plane under test created with Terraform (`make cluster-up` / `make cluster-down`): 1 control plane and 3 workers (`edge-1`, `fog-1`, `cloud-1`) with different CPU/memory limits (cgroups).
+- Per-link network emulation with `tc netem` (edge-fog 10 ms, fog-cloud 40 ms, edge-cloud 50 ms RTT, plus jitter and loss), re-applied on every cluster creation.
+- One OpenTelemetry agent per node, shipping node and pod metrics to the management plane.
+- Grafana dashboard `Continuum / Nodes` (CPU, CPU as % of the emulated limit, memory, network).
+
+**Node identity**
+
+Nodes are identified by labels, not by container names. Add a node by adding one entry to `workers` in `infra/variables.tf`.
+
+| Kubernetes label | Prometheus label | Meaning | Example |
+|---|---|---|---|
+| `continuum/name` | `continuum_node` | Logical node name | `edge-1` |
+| `continuum/tier` | `continuum_tier` | Continuum level | `edge`, `fog`, `cloud` |
+| `continuum/profile` | `continuum_profile` | Hardware class | `rpi`, `gateway`, `vm` |
+| `continuum/type` | `continuum_type` | Emulated or real | `sim`, `real` |
 
 **Known limitations**
 
 - The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
 - All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
+- Link latency is configured and verified with `ping`; it is not measured continuously in Grafana yet.
+- System pods (CoreDNS, metrics-server) run on the control plane only.
+
+'''
+end = s.index("## 1. Prerequisites")
+start = s.find("## Project status")
+if start == -1:
+    start = end
+s = s[:start] + STATUS + s[end:]
+
+def swap(old, new):
+    global s
+    assert s.count(old) == 1, f"not found exactly once: {old[:60]!r}"
+    s = s.replace(old, new)
+
+swap("- **Plane under test**: a local Kubernetes cluster (k3d) with `tier=cloud` and `tier=edge` nodes, each running an OpenTelemetry agent that ships metrics to the collector.",
+     "- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with `edge`, `fog` and `cloud` worker nodes. Each node has its own CPU/memory limits and network latency, and runs an OpenTelemetry agent that ships metrics to the collector.")
+swap("make cluster-up          # k3d cluster + OTel agent DaemonSet on every node",
+     "make cluster-up          # Terraform: k3d cluster (edge/fog/cloud), limits, latency, OTel agents")
+swap("| make, git, curl | automation and scripts | `make --version` |",
+     "| Terraform 1.5+ | creates the plane under test | `terraform version` |\n| make, git, curl | automation and scripts | `make --version` |")
+swap("`kubectl -n observability logs ds/otel-agent`",
+     "`kubectl -n observability logs ds/otel-agent-edge-1`")
+
+# ---- Architecture diagram
+L = [
+    "┌─ MANAGEMENT PLANE (docker compose) ─────┐",
+    "│ SPADE agent ←→ XMPP (ejabberd)          │",
+    "│ OTel Collector → Prometheus → Grafana   │",
+    "│ ./results (experiment output)           │",
+    "│                                         │",
+    "└─────────────────────────────────────────┘",
+]
+W = 40
+R = [
+    "┌─ PLANE UNDER TEST (k3d + Terraform) ──┐",
+    "│" + " edge-1      fog-1       cloud-1".ljust(W) + "│",
+    "│" + " OTel agent  OTel agent  OTel agent".ljust(W) + "│",
+    "│" + " (netem latency between nodes)".ljust(W) + "│",
+    "│" + "".ljust(W) + "│",
+    "└" + "─" * W + "┘",
+]
+mid = ["        ", " ◄───── ", "  OTLP  ", " ─────► ", " kube   ", "        "]
+mid = ["        ", " ◄───── ", "  OTLP  ", "        ", " ─────► ", " kube   "]
+diagram = "\n".join(L[i] + mid[i] + R[i] for i in range(6)) + "\n" + " " * 44 + "config\n"
+a = s.index("┌─ MANAGEMENT PLANE")
+b = s.index("```", a)
+s = s[:a] + diagram + s[b:]
