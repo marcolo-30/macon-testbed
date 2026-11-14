@@ -17,6 +17,8 @@ spec:
         - name: otelcol
           image: otel/opentelemetry-collector-contrib:0.116.1
           args: ["--config=/conf/config.yaml"]
+          ports:
+            - { name: otlp, containerPort: 4317, hostPort: 4317 }
           env:
             - name: K8S_NODE_NAME
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }

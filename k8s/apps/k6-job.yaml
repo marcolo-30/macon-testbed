@@ -1,0 +1,25 @@
+apiVersion: batch/v1
+kind: Job
+metadata: { name: k6-ramp, namespace: apps }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      # Run on the control plane: outside the edge/fog/cloud nodes under test
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: "true"
+      tolerations:
+        - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: k6
+          image: grafana/k6:latest        # pin an exact version before publishing
+          args: ["run", "/scripts/qos-ramp.js"]
+          env:
+            - { name: CPU_MS, value: "50" }
+          volumeMounts:
+            - { name: script, mountPath: /scripts }
+      volumes:
+        - name: script
+          configMap: { name: k6-script }
