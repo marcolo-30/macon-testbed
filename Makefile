@@ -35,3 +35,23 @@ backup:
 
 snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp001
 	./scripts/snapshot.sh $(RUN)
+
+.PHONY: apps-up apps-down load-run load-stop
+
+apps-up:       ## Deploy the QoS app and the load-generator script (needs the cluster)
+	@k3d cluster list continuum >/dev/null 2>&1 || { echo "Cluster 'continuum' not found: run 'make cluster-up' first"; exit 1; }
+	terraform -chdir=workloads init -input=false
+	terraform -chdir=workloads apply -auto-approve -input=false
+
+apps-down:     ## Remove the applications (the cluster stays)
+	terraform -chdir=workloads destroy -auto-approve -input=false
+
+load-run:      ## Run the k6 ramp against the QoS app (~2.5 min)
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-ramp --ignore-not-found
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl apply -f k8s/apps/k6-job.yaml
+	@until [ -n "$$(KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps get pods -l job-name=k6-ramp -o name)" ]; do sleep 1; done
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps wait --for=condition=Ready pod -l job-name=k6-ramp --timeout=90s
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps logs -f job/k6-ramp
+
+load-stop:     ## Stop a running load ramp
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-ramp --ignore-not-found

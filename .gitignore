@@ -10,3 +10,7 @@ infra/.terraform/
 infra/.generated/
 *.tfstate
 *.tfstate.*
+
+# Terraform (workloads)
+workloads/.terraform/
+workloads/.generated/
