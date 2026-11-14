@@ -1,0 +1,32 @@
+# One probe per continuum node. Reuses the otel-agent ServiceAccount, which can list nodes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: netprobe, namespace: observability }
+spec:
+  selector:
+    matchLabels: { app: netprobe }
+  template:
+    metadata:
+      labels: { app: netprobe }
+    spec:
+      serviceAccountName: otel-agent
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: continuum/name, operator: Exists }
+      containers:
+        - name: netprobe
+          image: netprobe:dev
+          imagePullPolicy: Never          # the image is imported into k3d
+          ports:
+            - { name: probe, containerPort: 9100, hostPort: 9100 }
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: K8S_NODE_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+            - { name: OTEL_SERVICE_NAME, value: netprobe }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(K8S_NODE_IP):4317" }
+            - { name: OTEL_METRIC_EXPORT_INTERVAL, value: "5000" }

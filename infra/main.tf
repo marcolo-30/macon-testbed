@@ -169,3 +169,28 @@ resource "null_resource" "otel_agent" {
     EOT
   }
 }
+
+# Network probe: TCP connect time between continuum nodes, exported through the
+# node-local OTel agent. Part of the measurement layer, so it lives with the cluster.
+resource "null_resource" "netprobe" {
+  depends_on = [null_resource.otel_agent]
+
+  triggers = {
+    cluster_id = null_resource.cluster.id
+    probe      = filesha256("${path.module}/../tools/netprobe/probe.py")
+    dockerfile = filesha256("${path.module}/../tools/netprobe/Dockerfile")
+    reqs       = filesha256("${path.module}/../tools/netprobe/requirements.txt")
+    manifest   = filesha256("${path.module}/../k8s/base/netprobe.yaml")
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      docker build -t netprobe:dev ${abspath("${path.module}/../tools/netprobe")}
+      k3d image import netprobe:dev -c ${var.cluster_name}
+      kubectl --kubeconfig ${local.kubeconfig} apply -f ${abspath("${path.module}/../k8s/base/netprobe.yaml")}
+      # The image tag does not change on rebuild, so force the pods to pick up the new image
+      kubectl --kubeconfig ${local.kubeconfig} -n observability rollout restart ds/netprobe
+      kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/netprobe --timeout=180s
+    EOT
+  }
+}
