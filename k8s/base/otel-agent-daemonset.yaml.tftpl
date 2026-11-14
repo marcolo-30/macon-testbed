@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-agent-${tier}
+  namespace: observability
+spec:
+  selector:
+    matchLabels: { app: otel-agent, tier: ${tier} }
+  template:
+    metadata:
+      labels: { app: otel-agent, tier: ${tier} }
+    spec:
+      serviceAccountName: otel-agent
+      nodeSelector:
+        continuum/tier: ${tier}
+      containers:
+        - name: otelcol
+          image: otel/opentelemetry-collector-contrib:0.116.1
+          args: ["--config=/conf/config.yaml"]
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: K8S_NODE_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+            - name: K8S_NODE_TIER
+              value: "${tier}"
+          volumeMounts:
+            - { name: conf, mountPath: /conf }
+      volumes:
+        - name: conf
+          configMap: { name: otel-agent-config }

@@ -41,6 +41,7 @@ data:
       resource:
         attributes:
           - { key: k8s.node.name, value: "${env:K8S_NODE_NAME}", action: upsert }
+          - { key: continuum.tier, value: "${env:K8S_NODE_TIER}", action: upsert }
       batch: {}
     exporters:
       otlp:
@@ -52,27 +53,3 @@ data:
           receivers: [kubeletstats, otlp]
           processors: [resource, batch]
           exporters: [otlp]
----
-apiVersion: apps/v1
-kind: DaemonSet
-metadata: { name: otel-agent, namespace: observability }
-spec:
-  selector: { matchLabels: { app: otel-agent } }
-  template:
-    metadata: { labels: { app: otel-agent } }
-    spec:
-      serviceAccountName: otel-agent
-      containers:
-        - name: otelcol
-          image: otel/opentelemetry-collector-contrib:0.116.1
-          args: ["--config=/conf/config.yaml"]
-          env:
-            - name: K8S_NODE_NAME
-              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
-            - name: K8S_NODE_IP
-              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
-          volumeMounts:
-            - { name: conf, mountPath: /conf }
-      volumes:
-        - name: conf
-          configMap: { name: otel-agent-config }

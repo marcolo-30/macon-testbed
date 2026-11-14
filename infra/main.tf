@@ -134,20 +134,33 @@ resource "null_resource" "netem" {
   }
 }
 
-# Per-node OpenTelemetry agent (DaemonSet): kubelet metrics -> management-plane Collector.
-# Re-applied whenever the cluster is recreated or the manifest changes.
+# Per-node OpenTelemetry agent: one DaemonSet per tier, so every metric carries
+# the continuum.tier attribute. Re-applied whenever the cluster, the base manifest
+# or the workers list changes.
+resource "local_file" "otel_agent_ds" {
+  for_each = { for w in var.workers : w.tier => w }
+  filename = "${local.generated}/otel-agent-${each.key}.yaml"
+  content  = templatefile("${path.module}/../k8s/base/otel-agent-daemonset.yaml.tftpl", { tier = each.key })
+}
+
 resource "null_resource" "otel_agent" {
   depends_on = [null_resource.cluster, null_resource.system_pods, null_resource.worker]
 
   triggers = {
     cluster_id = null_resource.cluster.id
-    manifest   = filesha256("${path.module}/../k8s/base/otel-agent.yaml")
+    base       = filesha256("${path.module}/../k8s/base/otel-agent.yaml")
+    daemonsets = join(",", [for f in local_file.otel_agent_ds : f.content_sha256])
   }
 
   provisioner "local-exec" {
     command = <<-EOT
       kubectl --kubeconfig ${local.kubeconfig} apply -f ${abspath("${path.module}/../k8s/base/otel-agent.yaml")}
-      kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent --timeout=180s
+      # Remove the old single DaemonSet (pre-tier version) to avoid duplicate metrics
+      kubectl --kubeconfig ${local.kubeconfig} -n observability delete ds otel-agent --ignore-not-found
+      kubectl --kubeconfig ${local.kubeconfig} apply ${join(" ", [for f in local_file.otel_agent_ds : "-f ${abspath(f.filename)}"])}
+      for t in ${join(" ", [for w in var.workers : w.tier])}; do
+        kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent-$t --timeout=180s
+      done
     EOT
   }
 }
