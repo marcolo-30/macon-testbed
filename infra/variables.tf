@@ -10,23 +10,26 @@ variable "docker_network" {
   default     = "macon_default"
 }
 
-# ORDER MATTERS: workers[0] -> agent-0, workers[1] -> agent-1, ...
+# ORDER MATTERS only for the k3d container index: workers[0] -> agent-0, ...
+# The logical `name` is what identifies a node in labels, metrics and the agent.
 variable "workers" {
   description = "Worker nodes emulating the edge-fog-cloud continuum."
   type = list(object({
-    tier   = string # edge | fog | cloud
-    cpus   = number # CPU quota (cgroup)
-    memory = string # memory limit, e.g. "1g", "512m"
+    name    = string                      # unique logical name, e.g. edge-1
+    tier    = string                      # edge | fog | cloud
+    profile = optional(string, "default") # hardware class, e.g. rpi, gateway, vm
+    cpus    = number                      # CPU quota (cgroup)
+    memory  = string                      # memory limit, e.g. "1g", "512m"
   }))
   default = [
-    { tier = "edge", cpus = 1, memory = "1g" },
-    { tier = "fog", cpus = 2, memory = "2g" },
-    { tier = "cloud", cpus = 4, memory = "4g" },
+    { name = "edge-1", tier = "edge", profile = "rpi", cpus = 1, memory = "1g" },
+    { name = "fog-1", tier = "fog", profile = "gateway", cpus = 2, memory = "2g" },
+    { name = "cloud-1", tier = "cloud", profile = "vm", cpus = 4, memory = "4g" },
   ]
 }
 
 variable "links" {
-  description = "Network profile between tiers. Each end applies rtt_ms / 2 as egress delay; jitter_ms and loss_pct are applied per direction."
+  description = "Network profile between logical nodes. Each end applies rtt_ms / 2 as egress delay; jitter_ms and loss_pct are applied per direction."
   type = list(object({
     a         = string
     b         = string
@@ -35,8 +38,8 @@ variable "links" {
     loss_pct  = number
   }))
   default = [
-    { a = "edge", b = "fog", rtt_ms = 10, jitter_ms = 1, loss_pct = 0.5 },
-    { a = "fog", b = "cloud", rtt_ms = 40, jitter_ms = 2, loss_pct = 0.05 },
-    { a = "edge", b = "cloud", rtt_ms = 50, jitter_ms = 5, loss_pct = 0.5 },
+    { a = "edge-1", b = "fog-1", rtt_ms = 10, jitter_ms = 1, loss_pct = 0.5 },
+    { a = "fog-1", b = "cloud-1", rtt_ms = 40, jitter_ms = 2, loss_pct = 0.05 },
+    { a = "edge-1", b = "cloud-1", rtt_ms = 50, jitter_ms = 5, loss_pct = 0.5 },
   ]
 }

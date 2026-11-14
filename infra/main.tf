@@ -51,9 +51,11 @@ resource "null_resource" "worker" {
   depends_on = [null_resource.cluster]
 
   triggers = {
-    tier   = var.workers[count.index].tier
-    cpus   = var.workers[count.index].cpus
-    memory = var.workers[count.index].memory
+    name    = var.workers[count.index].name
+    tier    = var.workers[count.index].tier
+    profile = var.workers[count.index].profile
+    cpus    = var.workers[count.index].cpus
+    memory  = var.workers[count.index].memory
   }
 
   provisioner "local-exec" {
@@ -64,7 +66,7 @@ resource "null_resource" "worker" {
         k3d-${var.cluster_name}-agent-${count.index}
       kubectl --kubeconfig ${local.kubeconfig} label node \
         k3d-${var.cluster_name}-agent-${count.index} \
-        continuum/tier=${var.workers[count.index].tier} continuum/type=sim --overwrite
+        continuum/name=${var.workers[count.index].name} continuum/tier=${var.workers[count.index].tier} continuum/profile=${var.workers[count.index].profile} continuum/type=sim --overwrite
     EOT
   }
 }
@@ -102,15 +104,15 @@ resource "null_resource" "system_pods" {
 }
 
 locals {
-  # tier -> k3d node container name (workers[i] is agent-i)
-  tier_node = { for i, w in var.workers : w.tier => "k3d-${var.cluster_name}-agent-${i}" }
+  # logical node name -> k3d node container name (workers[i] is agent-i)
+  node_container = { for i, w in var.workers : w.name => "k3d-${var.cluster_name}-agent-${i}" }
 
   # node container -> list of "peer:delay_ms:jitter_ms:loss_pct" specs
   netem_specs = {
-    for tier, node in local.tier_node : node => [
+    for name, node in local.node_container : node => [
       for l in var.links :
-      "${local.tier_node[l.a == tier ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}"
-      if l.a == tier || l.b == tier
+      "${local.node_container[l.a == name ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}"
+      if l.a == name || l.b == name
     ]
   }
 }
@@ -134,13 +136,16 @@ resource "null_resource" "netem" {
   }
 }
 
-# Per-node OpenTelemetry agent: one DaemonSet per tier, so every metric carries
-# the continuum.tier attribute. Re-applied whenever the cluster, the base manifest
-# or the workers list changes.
+# Per-node OpenTelemetry agent: one DaemonSet per logical node (pinned with the
+# continuum/name label), so every metric carries continuum.node/tier/profile/type.
 resource "local_file" "otel_agent_ds" {
-  for_each = { for w in var.workers : w.tier => w }
+  for_each = { for w in var.workers : w.name => w }
   filename = "${local.generated}/otel-agent-${each.key}.yaml"
-  content  = templatefile("${path.module}/../k8s/base/otel-agent-daemonset.yaml.tftpl", { tier = each.key })
+  content = templatefile("${path.module}/../k8s/base/otel-agent-daemonset.yaml.tftpl", {
+    name    = each.value.name
+    tier    = each.value.tier
+    profile = each.value.profile
+  })
 }
 
 resource "null_resource" "otel_agent" {
@@ -155,11 +160,11 @@ resource "null_resource" "otel_agent" {
   provisioner "local-exec" {
     command = <<-EOT
       kubectl --kubeconfig ${local.kubeconfig} apply -f ${abspath("${path.module}/../k8s/base/otel-agent.yaml")}
-      # Remove the old single DaemonSet (pre-tier version) to avoid duplicate metrics
-      kubectl --kubeconfig ${local.kubeconfig} -n observability delete ds otel-agent --ignore-not-found
+      # Remove older DaemonSet layouts (single / per-tier) to avoid duplicate metrics
+      kubectl --kubeconfig ${local.kubeconfig} -n observability delete ds otel-agent otel-agent-edge otel-agent-fog otel-agent-cloud --ignore-not-found
       kubectl --kubeconfig ${local.kubeconfig} apply ${join(" ", [for f in local_file.otel_agent_ds : "-f ${abspath(f.filename)}"])}
-      for t in ${join(" ", [for w in var.workers : w.tier])}; do
-        kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent-$t --timeout=180s
+      for n in ${join(" ", [for w in var.workers : w.name])}; do
+        kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent-$n --timeout=180s
       done
     EOT
   }

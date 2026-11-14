@@ -42,6 +42,9 @@ data:
         attributes:
           - { key: k8s.node.name, value: "${env:K8S_NODE_NAME}", action: upsert }
           - { key: continuum.tier, value: "${env:K8S_NODE_TIER}", action: upsert }
+          - { key: continuum.node, value: "${env:CONTINUUM_NODE}", action: upsert }
+          - { key: continuum.profile, value: "${env:CONTINUUM_PROFILE}", action: upsert }
+          - { key: continuum.type, value: "${env:CONTINUUM_TYPE}", action: upsert }
       batch: {}
     exporters:
       otlp:
