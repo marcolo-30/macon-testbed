@@ -20,7 +20,7 @@ services:
       retries: 10
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:${OTELCOL_VERSION:-latest}
+    image: otel/opentelemetry-collector-contrib@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea   # pinned 2026-11-14 (was latest)
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     ports:
@@ -30,7 +30,7 @@ services:
       - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
 
   prometheus:
-    image: prom/prometheus:${PROMETHEUS_VERSION:-latest}
+    image: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06   # pinned 2026-11-14 (was latest)
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -45,7 +45,7 @@ services:
     depends_on: [otel-collector, ejabberd]
 
   grafana:
-    image: grafana/grafana:${GRAFANA_VERSION:-latest}
+    image: grafana/grafana@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf   # pinned 2026-11-14 (was latest)
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}

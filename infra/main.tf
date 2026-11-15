@@ -185,6 +185,7 @@ resource "null_resource" "netprobe" {
 
   provisioner "local-exec" {
     command = <<-EOT
+      set -e
       docker build -t netprobe:dev ${abspath("${path.module}/../tools/netprobe")}
       k3d image import netprobe:dev -c ${var.cluster_name}
       kubectl --kubeconfig ${local.kubeconfig} apply -f ${abspath("${path.module}/../k8s/base/netprobe.yaml")}

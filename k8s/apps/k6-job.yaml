@@ -14,7 +14,7 @@ spec:
         - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
       containers:
         - name: k6
-          image: grafana/k6:latest        # pin an exact version before publishing
+          image: grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e   # k6 v2.4.0
           args: ["run", "/scripts/qos-ramp.js"]
           env:
             - { name: CPU_MS, value: "50" }

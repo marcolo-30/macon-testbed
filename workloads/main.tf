@@ -37,6 +37,7 @@ resource "null_resource" "app" {
 
   provisioner "local-exec" {
     command = <<-EOT
+      set -e
       kubectl --kubeconfig ${local.kubeconfig} apply -f ${local.manifest}
       # The image tag does not change on rebuild, so force pods to pick up the new image
       kubectl --kubeconfig ${local.kubeconfig} -n apps rollout restart deploy/qos-app

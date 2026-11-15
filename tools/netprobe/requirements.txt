@@ -1,3 +1,12 @@
-# Starting ranges; freeze exact versions before publishing
-opentelemetry-sdk>=1.25
-opentelemetry-exporter-otlp-proto-grpc>=1.25
+# Exact versions captured from the built image on 2026-11-14 (pip freeze).
+googleapis-common-protos==1.76.0
+grpcio==1.85.1
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp-common==0.66b2
+opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-proto==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-semantic-conventions==0.66b2
+protobuf==7.36.2
+typing_extensions==4.16.0

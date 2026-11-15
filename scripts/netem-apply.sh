@@ -10,7 +10,7 @@ set -euo pipefail
 
 NODE="${1:?node container name required}"; shift
 NETWORK="${DOCKER_NETWORK:-macon_default}"
-IMAGE="${NETEM_IMAGE:-nicolaka/netshoot}"   # pin a version before publishing
+IMAGE="${NETEM_IMAGE:-nicolaka/netshoot@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70}"   # pin a version before publishing
 
 # Run tc inside the node's network namespace through a helper container
 tcx() { docker run --rm --network "container:${NODE}" --cap-add NET_ADMIN "${IMAGE}" tc "$@"; }
