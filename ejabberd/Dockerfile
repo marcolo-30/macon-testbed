@@ -1,6 +1,6 @@
-FROM ejabberd/ecs:latest AS ejabberd_headers
+FROM ejabberd/ecs:latest@sha256:8ebff5b218e686d5dbd93850ea17556d5b70d4c15918c3613e9302a357798e0e AS ejabberd_headers
 
-FROM erlang:27-alpine AS builder
+FROM erlang:27-alpine@sha256:50a8fb19a91f815e540744130a186420cf98f6b9d0f1fe30530c99cadd9031cd AS builder
 COPY --from=ejabberd_headers /home/ejabberd/lib /ejabberd_lib
 
 RUN mkdir -p /tmp/src && printf '%s\n' \
@@ -89,7 +89,7 @@ RUN mkdir -p /tmp/src && printf '%s\n' \
   && EJABBERD_INC=$(ls -d /ejabberd_lib/ejabberd-*/include | head -n 1) \
   && ERL_LIBS=/ejabberd_lib erlc -I "$EJABBERD_INC" -o /tmp /tmp/src/mod_prometheus.erl
 
-FROM ejabberd/ecs:latest
+FROM ejabberd/ecs:latest@sha256:8ebff5b218e686d5dbd93850ea17556d5b70d4c15918c3613e9302a357798e0e
 
 USER root
 COPY --from=builder /tmp/mod_prometheus.beam /tmp/
