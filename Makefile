@@ -107,3 +107,8 @@ show-config:   ## Effective node configuration
 cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 	@terraform -chdir=infra init -input=false >/dev/null
 	@terraform -chdir=infra plan -no-color 2>&1 | grep -E "must be replaced|will be created|will be destroyed|Plan:|No changes|Error|ceilings" || true
+
+.PHONY: verify
+
+verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
+	@EDGE=$(EDGE) FOG=$(FOG) CLOUD=$(CLOUD) ./scripts/verify.sh

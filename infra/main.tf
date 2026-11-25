@@ -62,11 +62,12 @@ resource "null_resource" "worker" {
   depends_on = [null_resource.cluster]
 
   triggers = {
-    name    = local.workers[count.index].name
-    tier    = local.workers[count.index].tier
-    profile = local.workers[count.index].profile
-    cpus    = local.workers[count.index].cpus
-    memory  = local.workers[count.index].memory
+    cluster_id = null_resource.cluster.id
+    name       = local.workers[count.index].name
+    tier       = local.workers[count.index].tier
+    profile    = local.workers[count.index].profile
+    cpus       = local.workers[count.index].cpus
+    memory     = local.workers[count.index].memory
   }
 
   provisioner "local-exec" {
@@ -86,6 +87,10 @@ resource "null_resource" "worker" {
 resource "null_resource" "server_taint" {
   depends_on = [null_resource.cluster]
 
+  triggers = {
+    cluster_id = null_resource.cluster.id
+  }
+
   provisioner "local-exec" {
     command = "kubectl --kubeconfig ${local.kubeconfig} taint node k3d-${var.cluster_name}-server-0 node-role.kubernetes.io/control-plane=true:NoSchedule --overwrite"
   }
@@ -95,6 +100,10 @@ resource "null_resource" "server_taint" {
 # to the control plane so the edge/fog/cloud workers stay clean for experiments
 resource "null_resource" "system_pods" {
   depends_on = [null_resource.cluster, null_resource.server_taint]
+
+  triggers = {
+    cluster_id = null_resource.cluster.id
+  }
 
   provisioner "local-exec" {
     command = <<-EOT
