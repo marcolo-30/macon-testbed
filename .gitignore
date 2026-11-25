@@ -14,3 +14,4 @@ infra/.generated/
 # Terraform (workloads)
 workloads/.terraform/
 workloads/.generated/
+local.mk

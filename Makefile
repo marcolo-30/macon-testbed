@@ -1,4 +1,16 @@
 -include .env
+
+# Node counts (override on the command line: make stack-up EDGE=2 FOG=1 CLOUD=2)
+# or persist them in local.mk (git-ignored), e.g.:  EDGE := 2
+-include local.mk
+EDGE ?= 1
+FOG ?= 1
+CLOUD ?= 1
+RAM_BUDGET_MB ?= 9000
+export TF_VAR_edge_count := $(EDGE)
+export TF_VAR_fog_count := $(FOG)
+export TF_VAR_cloud_count := $(CLOUD)
+export TF_VAR_ram_budget_mb := $(RAM_BUDGET_MB)
 export
 
 .PHONY: preflight up down nuke cluster-up cluster-down bootstrap agent backup snapshot
@@ -85,3 +97,13 @@ status:        ## State of the three layers
 	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n observability get pods 2>/dev/null || true
 	@echo "--- applications"
 	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps get pods 2>/dev/null || echo 'no applications'
+
+.PHONY: show-config cluster-plan
+
+show-config:   ## Effective node configuration
+	@echo "EDGE=$(EDGE) FOG=$(FOG) CLOUD=$(CLOUD) RAM_BUDGET_MB=$(RAM_BUDGET_MB)"
+	@echo "workers: $$(( $(EDGE) + $(FOG) + $(CLOUD) ))"
+
+cluster-plan:  ## Preview what cluster-up would change (applies nothing)
+	@terraform -chdir=infra init -input=false >/dev/null
+	@terraform -chdir=infra plan -no-color 2>&1 | grep -E "must be replaced|will be created|will be destroyed|Plan:|No changes|Error|ceilings" || true
