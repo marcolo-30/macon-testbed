@@ -13,7 +13,7 @@ resource "local_file" "k3d_config" {
     metadata:
       name: ${var.cluster_name}
     servers: 1
-    agents: ${length(var.workers)}
+    agents: ${length(local.workers)}
     network: ${var.docker_network}
     options:
       k3s:
@@ -25,6 +25,17 @@ resource "local_file" "k3d_config" {
 
 # Create / destroy the cluster through the k3d CLI
 resource "null_resource" "cluster" {
+  lifecycle {
+    precondition {
+      condition     = length(local.workers) >= 2 && length(local.workers) <= 16
+      error_message = "The cluster needs between 2 and 16 workers (tc prio supports at most 16 bands, one per peer)."
+    }
+    precondition {
+      condition     = local.total_memory_mb <= var.ram_budget_mb
+      error_message = "Worker memory ceilings add up to ${local.total_memory_mb} MB, above ram_budget_mb (${var.ram_budget_mb} MB). Lower the node counts or raise the budget (make cluster-up RAM_BUDGET_MB=...)."
+    }
+  }
+
   triggers = {
     name   = var.cluster_name
     config = local_file.k3d_config.content_sha256
@@ -47,26 +58,26 @@ output "kubeconfig" {
 
 # Per-worker resource limits (Docker cgroups) and continuum labels
 resource "null_resource" "worker" {
-  count      = length(var.workers)
+  count      = length(local.workers)
   depends_on = [null_resource.cluster]
 
   triggers = {
-    name    = var.workers[count.index].name
-    tier    = var.workers[count.index].tier
-    profile = var.workers[count.index].profile
-    cpus    = var.workers[count.index].cpus
-    memory  = var.workers[count.index].memory
+    name    = local.workers[count.index].name
+    tier    = local.workers[count.index].tier
+    profile = local.workers[count.index].profile
+    cpus    = local.workers[count.index].cpus
+    memory  = local.workers[count.index].memory
   }
 
   provisioner "local-exec" {
     command = <<-EOT
-      docker update --cpus ${var.workers[count.index].cpus} \
-        --memory ${var.workers[count.index].memory} \
-        --memory-swap ${var.workers[count.index].memory} \
+      docker update --cpus ${local.workers[count.index].cpus} \
+        --memory ${local.workers[count.index].memory} \
+        --memory-swap ${local.workers[count.index].memory} \
         k3d-${var.cluster_name}-agent-${count.index}
       kubectl --kubeconfig ${local.kubeconfig} label node \
         k3d-${var.cluster_name}-agent-${count.index} \
-        continuum/name=${var.workers[count.index].name} continuum/tier=${var.workers[count.index].tier} continuum/profile=${var.workers[count.index].profile} continuum/type=sim --overwrite
+        continuum/name=${local.workers[count.index].name} continuum/tier=${local.workers[count.index].tier} continuum/profile=${local.workers[count.index].profile} continuum/type=sim --overwrite
     EOT
   }
 }
@@ -105,12 +116,12 @@ resource "null_resource" "system_pods" {
 
 locals {
   # logical node name -> k3d node container name (workers[i] is agent-i)
-  node_container = { for i, w in var.workers : w.name => "k3d-${var.cluster_name}-agent-${i}" }
+  node_container = { for i, w in local.workers : w.name => "k3d-${var.cluster_name}-agent-${i}" }
 
   # node container -> list of "peer:delay_ms:jitter_ms:loss_pct" specs
   netem_specs = {
     for name, node in local.node_container : node => [
-      for l in var.links :
+      for l in local.links :
       "${local.node_container[l.a == name ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}"
       if l.a == name || l.b == name
     ]
@@ -120,7 +131,7 @@ locals {
 # Per-destination network impairments (tc netem) between continuum tiers.
 # Re-runs whenever the cluster is recreated or the link profile changes.
 resource "null_resource" "netem" {
-  count      = length(var.workers)
+  count      = length(local.workers)
   depends_on = [null_resource.cluster, null_resource.worker]
 
   triggers = {
@@ -139,7 +150,7 @@ resource "null_resource" "netem" {
 # Per-node OpenTelemetry agent: one DaemonSet per logical node (pinned with the
 # continuum/name label), so every metric carries continuum.node/tier/profile/type.
 resource "local_file" "otel_agent_ds" {
-  for_each = { for w in var.workers : w.name => w }
+  for_each = { for w in local.workers : w.name => w }
   filename = "${local.generated}/otel-agent-${each.key}.yaml"
   content = templatefile("${path.module}/../k8s/base/otel-agent-daemonset.yaml.tftpl", {
     name    = each.value.name
@@ -163,7 +174,7 @@ resource "null_resource" "otel_agent" {
       # Remove older DaemonSet layouts (single / per-tier) to avoid duplicate metrics
       kubectl --kubeconfig ${local.kubeconfig} -n observability delete ds otel-agent otel-agent-edge otel-agent-fog otel-agent-cloud --ignore-not-found
       kubectl --kubeconfig ${local.kubeconfig} apply ${join(" ", [for f in local_file.otel_agent_ds : "-f ${abspath(f.filename)}"])}
-      for n in ${join(" ", [for w in var.workers : w.name])}; do
+      for n in ${join(" ", [for w in local.workers : w.name])}; do
         kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/otel-agent-$n --timeout=180s
       done
     EOT
@@ -194,4 +205,44 @@ resource "null_resource" "netprobe" {
       kubectl --kubeconfig ${local.kubeconfig} -n observability rollout status ds/netprobe --timeout=180s
     EOT
   }
+}
+
+# Nodes and links generated from the per-tier counts (unless explicit lists are given).
+# Order matters: workers[i] becomes k3d agent-i, so edge nodes come first (edge-1 = agent-0).
+locals {
+  tier_counts = { edge = var.edge_count, fog = var.fog_count, cloud = var.cloud_count }
+
+  generated_workers = flatten([
+    for tier in ["edge", "fog", "cloud"] : [
+      for i in range(local.tier_counts[tier]) : {
+        name    = "${tier}-${i + 1}"
+        tier    = tier
+        profile = var.tier_profiles[tier].profile
+        cpus    = var.tier_profiles[tier].cpus
+        memory  = "${var.tier_profiles[tier].memory_mb}m"
+      }
+    ]
+  ])
+
+  workers = var.workers != null ? var.workers : tolist(local.generated_workers)
+
+  # Every unordered pair of nodes gets the link profile of its two tiers
+  pairs = flatten([
+    for i, a in local.workers : [
+      for j, b in local.workers : {
+        a   = a.name
+        b   = b.name
+        key = join("-", sort([a.tier, b.tier]))
+      } if i < j
+    ]
+  ])
+
+  generated_links = [for p in local.pairs : merge({ a = p.a, b = p.b }, var.link_profiles[p.key])]
+
+  links = var.links != null ? var.links : tolist(local.generated_links)
+
+  total_memory_mb = sum([
+    for w in local.workers :
+    tonumber(regex("^[0-9]+", w.memory)) * (lower(substr(w.memory, length(w.memory) - 1, 1)) == "g" ? 1024 : 1)
+  ])
 }
