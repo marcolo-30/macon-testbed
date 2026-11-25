@@ -40,6 +40,7 @@ snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp00
 
 apps-up:       ## Deploy the QoS app and the load-generator script (needs the cluster)
 	@k3d cluster list continuum >/dev/null 2>&1 || { echo "Cluster 'continuum' not found: run 'make cluster-up' first"; exit 1; }
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl wait --for=condition=Ready nodes --all --timeout=120s
 	terraform -chdir=workloads init -input=false
 	terraform -chdir=workloads apply -auto-approve -input=false
 
@@ -55,3 +56,32 @@ load-run:      ## Run the k6 ramp against the QoS app (~2.5 min)
 
 load-stop:     ## Stop a running load ramp
 	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-ramp --ignore-not-found
+
+.PHONY: stack-up stack-down stack-nuke status
+
+stack-up:      ## Create everything from scratch: management -> cluster -> apps
+	$(MAKE) up
+	$(MAKE) cluster-up
+	$(MAKE) apps-up
+	@$(MAKE) status
+
+stack-down:    ## Stop everything in reverse order, KEEP the management data (volumes)
+	-$(MAKE) load-stop
+	$(MAKE) cluster-down
+	$(MAKE) down
+
+stack-nuke:    ## Delete EVERYTHING, volumes included (asks for confirmation)
+	@read -p "This deletes the cluster AND the volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ]
+	-$(MAKE) load-stop
+	$(MAKE) cluster-down
+	docker compose down -v
+
+status:        ## State of the three layers
+	@echo "--- management plane"
+	@docker compose ps --format 'table {{.Name}}\t{{.Status}}'
+	@printf 'prometheus: '; curl -s localhost:9090/-/ready || echo 'not reachable'
+	@echo "--- plane under test"
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl get nodes -L continuum/name 2>/dev/null || echo 'no cluster'
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n observability get pods 2>/dev/null || true
+	@echo "--- applications"
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps get pods 2>/dev/null || echo 'no applications'
