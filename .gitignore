@@ -15,3 +15,5 @@ infra/.generated/
 workloads/.terraform/
 workloads/.generated/
 local.mk
+
+CLAUDE*

@@ -1,0 +1,414 @@
+"""MACON agent for the continuum testbed (v0.4.0, steps 4.1 and 4.2).
+
+One agent, one application. MAPE loop: Monitor -> Analyze -> Plan -> Execute.
+
+* 4.1  Monitor: node inventory (from node labels) + metrics from Prometheus.
+* 4.2  Execute: moves the application by changing its Deployment nodeSelector
+       to the logical node name (label continuum/name) and waits for the rollout.
+
+Policies and metrics are hot-reloaded from policy.conf and metrics.conf.
+"""
+import asyncio
+import datetime
+import importlib.util
+import json
+import os
+import time
+
+import httpx
+import spade
+from kubernetes import client, config
+from spade.behaviour import OneShotBehaviour, PeriodicBehaviour
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def log_event(kind, **fields):
+    """Structured event line. For now it only prints; persistence comes later."""
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    print("[event] " + json.dumps({"t": now, "kind": kind, **fields}, default=str))
+
+
+def to_float(value):
+    """Prometheus returns strings; NaN (e.g. empty histogram) becomes None."""
+    number = float(value)
+    return None if number != number else number
+
+
+def fmt(value):
+    if isinstance(value, dict):
+        return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in value.items()}
+    return round(value, 3) if isinstance(value, float) else value
+
+
+# --- Policies ---------------------------------------------------------------
+
+class Policy:
+    """Base class. Policy files in policies/ must define `CustomPolicy(Policy)`.
+
+    `Policy` is injected into the policy module, so files need no import.
+    `self.params` holds the "params" object from policy.conf.
+    Node names are logical (edge-1, fog-1, cloud-1...).
+    """
+    params = {}
+
+    def __init__(self, agent):
+        self.agent = agent
+
+    def should_migrate(self):
+        raise NotImplementedError
+
+    def select_target_node(self):
+        raise NotImplementedError
+
+    def get_reason(self, target_node):
+        return "Policy decision"
+
+
+class PassivePolicy(Policy):
+    def should_migrate(self):
+        return False
+
+    def select_target_node(self):
+        return None
+
+
+# --- Behaviours -------------------------------------------------------------
+
+class MonitorBehaviour(PeriodicBehaviour):
+
+    # Kubernetes: where does the application run now?
+    def get_pod_node(self):
+        agent = self.agent
+        pods = client.CoreV1Api().list_namespaced_pod(
+            namespace=agent.namespace, label_selector=agent.pod_label_selector
+        ).items
+        live = [p for p in pods if p.metadata.deletion_timestamp is None and p.spec.node_name]
+        ready = [p for p in live
+                 if any(c.type == "Ready" and c.status == "True" for c in (p.status.conditions or []))]
+        pool = ready or live
+        if not pool:
+            return None
+        return max(pool, key=lambda p: p.metadata.creation_timestamp).spec.node_name
+
+    # policy.conf: {"policy": "<file in policies/ without .py>", "params": {...}}
+    def check_for_policy_change(self):
+        agent = self.agent
+        try:
+            with open(agent.policy_conf_path, "r", encoding="utf-8") as f:
+                raw = f.read().strip()
+            conf = json.loads(raw) if raw else {}
+            name = (conf.get("policy") or "").removesuffix(".py")
+            params = conf.get("params") or {}
+
+            if name:
+                path = os.path.join(agent.policies_dir, f"{name}.py")
+                signature = (name, json.dumps(params, sort_keys=True), os.path.getmtime(path))
+            else:
+                signature = ("", "", 0)
+            if signature == agent.policy_signature:
+                return
+
+            if name:
+                spec = importlib.util.spec_from_file_location(f"macon_policy_{name}", path)
+                module = importlib.util.module_from_spec(spec)
+                module.Policy = Policy
+                spec.loader.exec_module(module)
+                new_policy = module.CustomPolicy(agent)
+            else:
+                new_policy = PassivePolicy(agent)
+            new_policy.params = params
+
+            agent.policy = new_policy
+            agent.policy_signature = signature
+            log_event("policy_changed", policy=name or "passive", params=params)
+        except Exception as e:
+            # The previous policy stays active.
+            print(f"[Monitor] ❌ Error cargando policy: {e}")
+
+    # metrics.conf: {"name": {"query": "promql", "type": "scalar|per_node", "node_label": "..."}}
+    def check_for_metrics_change(self):
+        agent = self.agent
+        try:
+            mtime = os.path.getmtime(agent.metrics_conf_path)
+            if mtime == agent.current_metrics_mtime:
+                return
+            with open(agent.metrics_conf_path, "r", encoding="utf-8") as f:
+                agent.active_metrics = json.load(f)
+            agent.current_metrics_mtime = mtime
+            log_event("metrics_changed", metrics=list(agent.active_metrics))
+        except Exception as e:
+            print(f"[Monitor] ❌ Error cargando metrics.conf: {e}")
+
+    async def fetch_metrics(self):
+        agent = self.agent
+        metrics = agent.active_metrics
+        if not metrics:
+            return
+        names = list(metrics)
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            responses = await asyncio.gather(
+                *[http.get(f"{agent.prometheus_url}/api/v1/query",
+                           params={"query": metrics[n]["query"]}) for n in names],
+                return_exceptions=True,
+            )
+        for name, res in zip(names, responses):
+            cfg = metrics[name]
+            try:
+                if isinstance(res, Exception):
+                    raise res
+                res.raise_for_status()
+                results = res.json().get("data", {}).get("result", [])
+            except Exception as e:
+                print(f"[Monitor] ⚠️  Error en '{name}': {e!r}")
+                agent.knowledge[name] = None
+                continue
+            if not results:
+                agent.knowledge[name] = None
+                continue
+            if cfg.get("type", "scalar") == "per_node":
+                label = cfg.get("node_label", "continuum_node")
+                agent.knowledge[name] = {
+                    r["metric"][label]: to_float(r["value"][1])
+                    for r in results if r["metric"].get(label)
+                }
+            else:
+                agent.knowledge[name] = to_float(results[0]["value"][1])
+
+    async def run(self):
+        agent = self.agent
+        self.check_for_policy_change()
+        self.check_for_metrics_change()
+
+        loop = asyncio.get_running_loop()
+        try:
+            # make cluster-up regenerates the kubeconfig (new port and credentials).
+            await loop.run_in_executor(None, agent.load_kube)
+        except Exception as e:
+            print(f"[Monitor] ❌ Kubeconfig not usable ({agent.kubeconfig_path}): {e!r}")
+            return
+        try:
+            k8s_name = await loop.run_in_executor(None, self.get_pod_node)
+            if k8s_name:
+                if k8s_name not in agent.k8s_to_logical:
+                    await loop.run_in_executor(None, agent.refresh_inventory)
+                agent.current_node = agent.k8s_to_logical.get(k8s_name, k8s_name)
+        except Exception as e:
+            print(f"[Monitor] ❌ Error leyendo el pod: {e!r}")
+            return
+
+        await self.fetch_metrics()
+        shown = {k: fmt(v) for k, v in agent.knowledge.items() if k != "target_node"}
+        print(f"[Monitor] node={agent.current_node} | {shown}")
+
+
+class AnalyzeBehaviour(PeriodicBehaviour):
+    async def run(self):
+        agent = self.agent
+        if agent.migration_in_flight or agent.current_node == "unknown":
+            return
+        try:
+            if agent.policy.should_migrate():
+                agent.migration_in_flight = True
+                agent.add_behaviour(PlanBehaviour())
+        except Exception as e:
+            print(f"[Analyze] ❌ Error en la policy: {e!r}")
+
+
+class PlanBehaviour(OneShotBehaviour):
+    async def run(self):
+        agent = self.agent
+        target, reason = None, None
+        try:
+            target = agent.policy.select_target_node()
+            reason = agent.policy.get_reason(target) if target else None
+        except Exception as e:
+            print(f"[Plan] ❌ Error en la policy: {e!r}")
+
+        if not target or target == agent.current_node or target not in agent.nodes:
+            print(f"[Plan] Destino no válido ({target!r}). Abortando.")
+            agent.migration_in_flight = False
+            return
+
+        agent.knowledge["target_node"] = target
+        log_event("migration_planned", origin=agent.current_node, target=target,
+                  reason=reason, policy=type(agent.policy).__name__)
+        agent.add_behaviour(ExecuteBehaviour())
+
+
+class ExecuteBehaviour(OneShotBehaviour):
+    def wait_for_rollout(self, target_k8s_name):
+        """True when exactly one pod remains, Ready, on the target node."""
+        agent = self.agent
+        core = client.CoreV1Api()
+        deadline = time.monotonic() + agent.rollout_timeout_s
+        while time.monotonic() < deadline:
+            pods = core.list_namespaced_pod(
+                namespace=agent.namespace, label_selector=agent.pod_label_selector
+            ).items
+            if len(pods) == 1:
+                pod = pods[0]
+                ready = any(c.type == "Ready" and c.status == "True"
+                            for c in (pod.status.conditions or []))
+                if pod.spec.node_name == target_k8s_name and ready \
+                        and pod.metadata.deletion_timestamp is None:
+                    return True
+            time.sleep(2)
+        return False
+
+    def migrate(self, target):
+        agent = self.agent
+        apps = client.AppsV1Api()
+        dep = apps.read_namespaced_deployment(agent.deployment, agent.namespace)
+        # Remove any other pinning key, then pin by logical node name.
+        # (A dict body is sent as a strategic merge patch; null deletes a key.)
+        selector = {k: None for k in (dep.spec.template.spec.node_selector or {})}
+        selector["continuum/name"] = target
+        started = time.monotonic()
+        apps.patch_namespaced_deployment(
+            name=agent.deployment,
+            namespace=agent.namespace,
+            body={"spec": {"template": {"spec": {"nodeSelector": selector}}}},
+        )
+        ok = self.wait_for_rollout(agent.nodes[target]["k8s_name"])
+        return ok, time.monotonic() - started
+
+    async def run(self):
+        agent = self.agent
+        target = agent.knowledge.get("target_node")
+        origin = agent.current_node
+        try:
+            ok, seconds = await asyncio.get_running_loop().run_in_executor(
+                None, self.migrate, target)
+        except Exception as e:
+            print(f"[Execute] ❌ {e!r}")
+            ok, seconds = False, None
+
+        if ok:
+            agent.current_node = target
+            log_event("migration_done", origin=origin, target=target, seconds=round(seconds, 1))
+        else:
+            log_event("migration_failed", origin=origin, target=target, seconds=seconds)
+
+        try:
+            await asyncio.sleep(agent.cooldown_s)
+        finally:
+            agent.migration_in_flight = False
+
+
+# --- Agent ------------------------------------------------------------------
+
+class ClusterAgent(spade.agent.Agent):
+    async def _async_connect(self):
+        # The testbed's ejabberd has no TLS. slixmpp refuses every SASL mechanism
+        # without encryption (verify_security=False does not change that), and
+        # ejabberd rejects SCRAM without TLS ("Invalid channel binding").
+        # So allow PLAIN, only on the isolated macon_default network.
+        if os.environ.get("XMPP_ALLOW_PLAIN", "1") == "1":
+            self.client["feature_mechanisms"].config["unencrypted_plain"] = True
+        await super()._async_connect()
+
+    def refresh_inventory(self):
+        """Logical node inventory from the continuum/* node labels."""
+        nodes = {}
+        for n in client.CoreV1Api().list_node().items:
+            labels = n.metadata.labels or {}
+            name = labels.get("continuum/name")
+            if not name:  # control plane
+                continue
+            nodes[name] = {
+                "k8s_name": n.metadata.name,
+                "tier": labels.get("continuum/tier"),
+                "parent": labels.get("continuum/parent"),
+                "profile": labels.get("continuum/profile"),
+                "type": labels.get("continuum/type"),
+            }
+        self.nodes = nodes
+        self.k8s_to_logical = {v["k8s_name"]: k for k, v in nodes.items()}
+
+    def load_kube(self):
+        """(Re)load the kubeconfig when the file changes. Returns True if reloaded.
+
+        KUBE_SERVER overrides the API address: the generated kubeconfig points to
+        https://0.0.0.0:<port>, which only works from the WSL host. Inside the
+        macon_default network use https://k3d-continuum-serverlb:6443.
+        """
+        mtime = os.path.getmtime(self.kubeconfig_path)
+        if mtime == self.kubeconfig_mtime:
+            return False
+        cfg = client.Configuration()
+        config.load_kube_config(config_file=self.kubeconfig_path,
+                                context=os.environ.get("KUBE_CONTEXT") or None,
+                                client_configuration=cfg)
+        server = os.environ.get("KUBE_SERVER")
+        if server:
+            cfg.host = server
+        client.Configuration.set_default(cfg)
+        self.refresh_inventory()
+        self.kubeconfig_mtime = mtime
+        log_event("kubeconfig_loaded", server=cfg.host, nodes=sorted(self.nodes))
+        return True
+
+    async def setup(self):
+        env = os.environ.get
+        self.knowledge = {}
+        self.migration_in_flight = False
+        self.current_node = "unknown"
+        self.nodes = {}
+        self.k8s_to_logical = {}
+
+        self.prometheus_url = env("PROMETHEUS_URL", "http://localhost:9090")
+        self.namespace = env("APP_NAMESPACE", "apps")
+        self.deployment = env("APP_DEPLOYMENT", "qos-app")
+        self.pod_label_selector = env("APP_LABEL_SELECTOR", "app=qos-app")
+        self.cooldown_s = float(env("COOLDOWN_S", "20"))
+        self.rollout_timeout_s = float(env("ROLLOUT_TIMEOUT_S", "180"))
+        self.kubeconfig_path = env(
+            "KUBECONFIG",
+            os.path.join(HERE, "..", "infra", ".generated", "kubeconfig-continuum.yaml"))
+        self.kubeconfig_mtime = None
+
+        # Hot-reloaded files. In the container the host's agent/ dir is mounted here.
+        config_dir = env("AGENT_CONFIG_DIR", HERE)
+        self.policies_dir = os.path.join(config_dir, "policies")
+        self.policy_conf_path = os.path.join(config_dir, "policy.conf")
+        self.metrics_conf_path = os.path.join(config_dir, "metrics.conf")
+        self.policy = PassivePolicy(self)
+        self.policy_signature = None
+        self.active_metrics = {}
+        self.current_metrics_mtime = 0.0
+
+        log_event("agent_started", deployment=self.deployment, namespace=self.namespace,
+                  prometheus=self.prometheus_url, kubeconfig=self.kubeconfig_path,
+                  config_dir=config_dir)
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, self.load_kube)
+        except Exception as e:
+            # Not fatal: Monitor retries every cycle (e.g. cluster still being created).
+            print(f"[Agent] ⚠️  Kubeconfig not usable yet: {e!r}")
+
+        period = float(env("MONITOR_PERIOD_S", "5"))
+        self.add_behaviour(MonitorBehaviour(period=period))
+        self.add_behaviour(AnalyzeBehaviour(
+            start_at=datetime.datetime.now() + datetime.timedelta(seconds=period),
+            period=period,
+        ))
+
+
+async def main():
+    env = os.environ.get
+    jid = f"{env('AGENT_USER', 'cluster_agent')}@{env('XMPP_DOMAIN', 'localhost')}"
+    agent = ClusterAgent(jid, env("AGENT_PASSWORD", "change-me"), verify_security=False)
+    await agent.start(auto_register=True)
+    print(f"Agent running as {jid}. Press Ctrl+C to stop.")
+    try:
+        while agent.is_alive():
+            await asyncio.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    await agent.stop()
+    print("Agent stopped.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

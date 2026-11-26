@@ -13,6 +13,10 @@ services:
     volumes:
       - ./ejabberd/ejabberd.yml:/home/ejabberd/conf/ejabberd.yml:ro
       - ejabberd-db:/home/ejabberd/database
+    networks:
+      default:
+        # SPADE connects to the JID's domain: inside Docker it must resolve to ejabberd.
+        aliases: ["${XMPP_DOMAIN:-macon.local}"]
     healthcheck:
       test: ["CMD", "/home/ejabberd/bin/ejabberdctl", "status"]
       interval: 10s
@@ -58,23 +62,29 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus]
 
-  # Your SPADE agent: `docker compose --profile agent up -d --build`
+  # MACON agent: `make agent` (compose profile "agent")
   agent:
     profiles: ["agent"]
     build: ./agent
     restart: unless-stopped
     environment:
-      XMPP_SERVER: ejabberd
       XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
+      AGENT_USER: ${AGENT_USER:-macon_agent}
+      AGENT_PASSWORD: ${AGENT_PASSWORD:-change-me}
+      PROMETHEUS_URL: http://prometheus:9090
       OTLP_ENDPOINT: http://otel-collector:4317
       RESULTS_DIR: /results
-      KUBECONFIG: /kube/config
+      # The whole directory is mounted: make cluster-up rewrites the file, and a
+      # single-file bind mount would keep pointing to the old one.
+      KUBECONFIG: /kube/kubeconfig-continuum.yaml
+      # The generated kubeconfig points to 0.0.0.0:<port> (host only).
+      KUBE_SERVER: https://k3d-continuum-serverlb:6443
+      AGENT_CONFIG_DIR: /config
     volumes:
-      - ./results:/results                 # bind mount: results visible on the host
-      - agent-data:/data                   # agent internal state
-      - ${KUBECONFIG_HOST:-./k8s/kubeconfig}:/kube/config:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ./results:/results
+      - agent-data:/data
+      - ./infra/.generated:/kube:ro
+      - ./agent:/config:ro                 # policy.conf, metrics.conf, policies/ (hot reload)
     depends_on:
       ejabberd:
         condition: service_healthy
