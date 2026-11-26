@@ -111,7 +111,7 @@ cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 .PHONY: verify
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
-	@EDGE_PER_FOG=$(EDGE_PER_FOG) FOG=$(FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
+	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
 .PHONY: topology
 

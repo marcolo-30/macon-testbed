@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Verify that the three layers match the requested configuration.
-# Usage: make verify EDGE=2 FOG=1 CLOUD=1   (the counts must match what was created)
+# Verify that the three layers match the requested topology.
+# Usage: make verify FOG=2 EDGE_PER_FOG=2 CLOUD=1   (same values used to create the cluster)
 set -u
 cd "$(dirname "$0")/.."
 export KUBECONFIG="$PWD/infra/.generated/kubeconfig-continuum.yaml"
 
-EDGE=${EDGE:-1}; FOG=${FOG:-1}; CLOUD=${CLOUD:-1}
+FOG=${FOG:-1}; EDGE_PER_FOG=${EDGE_PER_FOG:-1}; CLOUD=${CLOUD:-1}
+EDGE=$((FOG * EDGE_PER_FOG))
 WORKERS=$((EDGE + FOG + CLOUD))
 LINKS=$((WORKERS * (WORKERS - 1)))
+export LINKS
 PASS=0; FAIL=0
 
 check() {  # <description> <exit code of the test>
@@ -31,6 +33,8 @@ wait_prom() {  # <expr> <expected> <description>; retries for up to 2 minutes
   [ "$got" = "$2" ]; check "$3 (got $got, expected $2)" $?
 }
 
+echo "Topology: $FOG fog, $EDGE_PER_FOG edge per fog ($EDGE edge), $CLOUD cloud = $WORKERS workers, $LINKS directed links"
+
 echo "== management plane"
 curl -s localhost:9090/-/ready | grep -q Ready; check "Prometheus ready" $?
 curl -s localhost:3000/api/health | grep -q ok; check "Grafana healthy" $?
@@ -42,6 +46,12 @@ for t in edge:$EDGE fog:$FOG cloud:$CLOUD; do
   tier=${t%%:*}; want=${t##*:}
   got=$(kubectl get nodes -l continuum/tier=$tier --no-headers 2>/dev/null | wc -l)
   [ "$got" -eq "$want" ]; check "$tier nodes (got $got, expected $want)" $?
+done
+
+for i in $(seq 1 "$EDGE"); do
+  want="fog-$(( (i - 1) / EDGE_PER_FOG + 1 ))"
+  got=$(kubectl get nodes -l "continuum/name=edge-$i" -L continuum/parent --no-headers 2>/dev/null | awk '{print $NF}')
+  [ "$got" = "$want" ]; check "edge-$i hangs from $want (got ${got:-none})" $?
 done
 
 while read -r node tier; do
@@ -83,21 +93,54 @@ wait_prom 'count(count by (continuum_node) (k8s_node_memory_usage_bytes{continuu
 wait_prom 'count(count by (continuum_node, peer_node) (netprobe_rtt_seconds_count))' "$LINKS" "network probe links"
 wait_prom 'count(count by (continuum_node) (app_requests_total{continuum_node="edge-1"}))' 1 "QoS app metrics labelled edge-1"
 
-echo "== link latency, median in ms (information only)"
-python3 - <<'PYEOF'
-import json, urllib.parse, urllib.request
+echo "== link latency vs design (median, tolerance max(6 ms, 25%))"
+sleep 60   # let the probe collect samples
+LAT=$(python3 - <<'PYEOF'
+import json, os, subprocess, urllib.parse, urllib.request
 
-DESIGN = {("edge", "edge"): 20, ("edge", "fog"): 10, ("cloud", "fog"): 40, ("cloud", "edge"): 50,
-          ("fog", "fog"): 10, ("cloud", "cloud"): 2}
+# Design RTT in ms by relation: keep in sync with link_profiles in infra/variables.tf
+DESIGN = {"edge-fog-same": 10, "edge-fog-other": 30, "edge-edge-same": 20, "edge-edge-other": 40,
+          "fog-fog": 20, "cloud-fog": 40, "cloud-edge": 50, "cloud-cloud": 2}
+
+out = subprocess.run(["kubectl", "get", "nodes", "-l", "continuum/name", "-o", "json"],
+                     capture_output=True, text=True).stdout
+info = {}
+for n in json.loads(out)["items"]:
+    lab = n["metadata"]["labels"]
+    info[lab["continuum/name"]] = (lab.get("continuum/tier", ""), lab.get("continuum/parent", ""))
+
+
+def group(name):
+    tier, parent = info[name]
+    return parent if tier == "edge" else (name if tier == "fog" else "")
+
+
+def design(a, b):
+    key = "-".join(sorted((info[a][0], info[b][0])))
+    if key in ("edge-edge", "edge-fog"):
+        key += "-same" if group(a) == group(b) else "-other"
+    return DESIGN.get(key)
+
+
 q = ("histogram_quantile(0.5, sum by (le, continuum_node, peer_node) "
      "(rate(netprobe_rtt_seconds_bucket[2m]))) * 1000")
 url = "http://localhost:9090/api/v1/query?query=" + urllib.parse.quote(q)
 rows = json.load(urllib.request.urlopen(url))["data"]["result"]
+
+ok = 0
 for s in sorted(rows, key=lambda s: (s["metric"]["continuum_node"], s["metric"]["peer_node"])):
     a, b = s["metric"]["continuum_node"], s["metric"]["peer_node"]
-    key = tuple(sorted((a.split("-")[0], b.split("-")[0])))
-    print("%-22s median %6.1f   design %s" % (a + " -> " + b, float(s["value"][1]), DESIGN.get(key, "?")))
+    med = float(s["value"][1])
+    want = design(a, b)
+    good = want is not None and abs(med - want) <= max(6, 0.25 * want)
+    ok += good
+    print("%-4s %-22s median %6.1f   design %s" % ("ok" if good else "OUT", a + " -> " + b, med, want))
+print("OUT=%d" % (int(os.environ["LINKS"]) - ok))
 PYEOF
+)
+echo "$LAT" | grep -v '^OUT='
+out=$(echo "$LAT" | grep '^OUT=' | cut -d= -f2)
+[ "${out:-1}" -eq 0 ]; check "all $LINKS links within tolerance of the design (out of tolerance: ${out:-?})" $?
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
