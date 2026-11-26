@@ -16,6 +16,10 @@ exporters:
   # Prometheus hace scrape a este puerto
   prometheus:
     endpoint: 0.0.0.0:8889
+    # Series not updated for 1 min disappear (default 5 min). Every source exports
+    # every 5 s; without this, a stopped agent or a migrated pod keeps its last
+    # value visible for minutes (e.g. the app shown on two nodes in Grafana).
+    metric_expiration: 1m
     resource_to_telemetry_conversion:
       enabled: true     # convierte resource attrs (nodo, tier, etc.) en labels
   debug:

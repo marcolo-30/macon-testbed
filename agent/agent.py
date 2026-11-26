@@ -63,6 +63,7 @@ class Telemetry:
     def __init__(self, agent):
         self.agent = agent
         self.provider = None
+        self.stopped = False   # last export on shutdown reports 0 everywhere
         endpoint = os.environ.get("OTLP_ENDPOINT")
         if endpoint:
             from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
@@ -95,12 +96,13 @@ class Telemetry:
     def _placement(self, options):
         from opentelemetry.metrics import Observation
         agent = self.agent
-        return [Observation(1 if name == agent.current_node else 0, {"continuum_node": name})
+        return [Observation(1 if name == agent.current_node and not self.stopped else 0,
+                            {"continuum_node": name})
                 for name in agent.nodes]
 
     def _policy(self, options):
         from opentelemetry.metrics import Observation
-        return [Observation(1, {"policy": self.agent.policy_name})]
+        return [Observation(0 if self.stopped else 1, {"policy": self.agent.policy_name})]
 
     def policy_changed(self, policy):
         # Start both counters at 0 so Prometheus increase() sees the first migration.
@@ -113,8 +115,11 @@ class Telemetry:
             self.last_duration.set(seconds, {"policy": policy})
 
     def shutdown(self):
+        # A stopped agent must not leave "app on <node> = 1" behind: the final
+        # export (flushed by shutdown) reports placement and policy as 0.
+        self.stopped = True
         if self.provider:
-            self.provider.shutdown()   # flushes the last export
+            self.provider.shutdown()
 
 
 def to_float(value):
@@ -330,24 +335,30 @@ class PlanBehaviour(OneShotBehaviour):
 
 
 class ExecuteBehaviour(OneShotBehaviour):
-    def wait_for_rollout(self, target_k8s_name):
-        """True when exactly one pod remains, Ready, on the target node."""
+    def wait_for_rollout(self, target_k8s_name, started):
+        """(ok, ready_s): ok when exactly one pod remains, Ready, on the target node.
+
+        ready_s = seconds until a pod on the target was Ready (the app serves
+        again); the old pod keeps draining its queue for a while after that.
+        """
         agent = self.agent
         core = client.CoreV1Api()
         deadline = time.monotonic() + agent.rollout_timeout_s
+        ready_s = None
+        is_ready = lambda p: any(c.type == "Ready" and c.status == "True"
+                                 for c in (p.status.conditions or []))
         while time.monotonic() < deadline:
             pods = core.list_namespaced_pod(
                 namespace=agent.namespace, label_selector=agent.pod_label_selector
             ).items
-            if len(pods) == 1:
-                pod = pods[0]
-                ready = any(c.type == "Ready" and c.status == "True"
-                            for c in (pod.status.conditions or []))
-                if pod.spec.node_name == target_k8s_name and ready \
-                        and pod.metadata.deletion_timestamp is None:
-                    return True
-            time.sleep(2)
-        return False
+            new = [p for p in pods if p.spec.node_name == target_k8s_name
+                   and p.metadata.deletion_timestamp is None and is_ready(p)]
+            if new and ready_s is None:
+                ready_s = time.monotonic() - started
+            if len(pods) == 1 and new:
+                return True, ready_s
+            time.sleep(1)
+        return False, ready_s
 
     def migrate(self, target):
         agent = self.agent
@@ -363,26 +374,30 @@ class ExecuteBehaviour(OneShotBehaviour):
             namespace=agent.namespace,
             body={"spec": {"template": {"spec": {"nodeSelector": selector}}}},
         )
-        ok = self.wait_for_rollout(agent.nodes[target]["k8s_name"])
-        return ok, time.monotonic() - started
+        ok, ready_s = self.wait_for_rollout(agent.nodes[target]["k8s_name"], started)
+        return ok, ready_s, time.monotonic() - started
 
     async def run(self):
         agent = self.agent
         target = agent.knowledge.get("target_node")
         origin = agent.current_node
         try:
-            ok, seconds = await asyncio.get_running_loop().run_in_executor(
+            ok, ready_s, seconds = await asyncio.get_running_loop().run_in_executor(
                 None, self.migrate, target)
         except Exception as e:
             print(f"[Execute] ❌ {e!r}")
-            ok, seconds = False, None
+            ok, ready_s, seconds = False, None, None
 
-        agent.telemetry.migration(agent.policy_name, ok, seconds)
+        rnd = lambda x: None if x is None else round(x, 1)
+        agent.telemetry.migration(agent.policy_name, ok, ready_s)
+        # ready_s: new pod Ready on the target; seconds: old pod gone too
         if ok:
             agent.current_node = target
-            log_event("migration_done", origin=origin, target=target, seconds=round(seconds, 1))
+            log_event("migration_done", origin=origin, target=target,
+                      ready_s=rnd(ready_s), seconds=rnd(seconds))
         else:
-            log_event("migration_failed", origin=origin, target=target, seconds=seconds)
+            log_event("migration_failed", origin=origin, target=target,
+                      ready_s=rnd(ready_s), seconds=rnd(seconds))
 
         try:
             await asyncio.sleep(agent.cooldown_s)
