@@ -64,6 +64,7 @@ resource "null_resource" "worker" {
   triggers = {
     cluster_id = null_resource.cluster.id
     name       = local.workers[count.index].name
+    parent     = local.workers[count.index].parent
     tier       = local.workers[count.index].tier
     profile    = local.workers[count.index].profile
     cpus       = local.workers[count.index].cpus
@@ -78,7 +79,7 @@ resource "null_resource" "worker" {
         k3d-${var.cluster_name}-agent-${count.index}
       kubectl --kubeconfig ${local.kubeconfig} label node \
         k3d-${var.cluster_name}-agent-${count.index} \
-        continuum/name=${local.workers[count.index].name} continuum/tier=${local.workers[count.index].tier} continuum/profile=${local.workers[count.index].profile} continuum/type=sim --overwrite
+        continuum/name=${local.workers[count.index].name} continuum/tier=${local.workers[count.index].tier} continuum/profile=${local.workers[count.index].profile} ${local.workers[count.index].parent != "" ? "continuum/parent=${local.workers[count.index].parent}" : ""} continuum/type=sim --overwrite
     EOT
   }
 }
@@ -216,32 +217,64 @@ resource "null_resource" "netprobe" {
   }
 }
 
-# Nodes and links generated from the per-tier counts (unless explicit lists are given).
+# Nodes and links generated from the hierarchy: fog_count fog nodes, edges_per_fog edge
+# nodes under each fog and cloud_count cloud nodes (unless explicit lists are given).
 # Order matters: workers[i] becomes k3d agent-i, so edge nodes come first (edge-1 = agent-0).
 locals {
-  tier_counts = { edge = var.edge_count, fog = var.fog_count, cloud = var.cloud_count }
+  edge_nodes = [
+    for i in range(var.fog_count * var.edges_per_fog) : {
+      name    = "edge-${i + 1}"
+      tier    = "edge"
+      profile = var.tier_profiles["edge"].profile
+      cpus    = var.tier_profiles["edge"].cpus
+      memory  = "${var.tier_profiles["edge"].memory_mb}m"
+      parent  = "fog-${floor(i / var.edges_per_fog) + 1}"
+    }
+  ]
 
-  generated_workers = flatten([
-    for tier in ["edge", "fog", "cloud"] : [
-      for i in range(local.tier_counts[tier]) : {
-        name    = "${tier}-${i + 1}"
-        tier    = tier
-        profile = var.tier_profiles[tier].profile
-        cpus    = var.tier_profiles[tier].cpus
-        memory  = "${var.tier_profiles[tier].memory_mb}m"
-      }
-    ]
-  ])
+  fog_nodes = [
+    for i in range(var.fog_count) : {
+      name    = "fog-${i + 1}"
+      tier    = "fog"
+      profile = var.tier_profiles["fog"].profile
+      cpus    = var.tier_profiles["fog"].cpus
+      memory  = "${var.tier_profiles["fog"].memory_mb}m"
+      parent  = ""
+    }
+  ]
+
+  cloud_nodes = [
+    for i in range(var.cloud_count) : {
+      name    = "cloud-${i + 1}"
+      tier    = "cloud"
+      profile = var.tier_profiles["cloud"].profile
+      cpus    = var.tier_profiles["cloud"].cpus
+      memory  = "${var.tier_profiles["cloud"].memory_mb}m"
+      parent  = ""
+    }
+  ]
+
+  generated_workers = concat(local.edge_nodes, local.fog_nodes, local.cloud_nodes)
 
   workers = var.workers != null ? var.workers : tolist(local.generated_workers)
 
-  # Every unordered pair of nodes gets the link profile of its two tiers
+  # Hierarchy group: the fog an edge hangs from, the fog itself, none for cloud
+  group = {
+    for w in local.workers :
+    w.name => w.tier == "edge" ? w.parent : (w.tier == "fog" ? w.name : "")
+  }
+
+  # Every unordered pair of nodes gets the link profile of its relation
   pairs = flatten([
     for i, a in local.workers : [
       for j, b in local.workers : {
-        a   = a.name
-        b   = b.name
-        key = join("-", sort([a.tier, b.tier]))
+        a = a.name
+        b = b.name
+        key = (
+          contains(["edge-edge", "edge-fog"], join("-", sort([a.tier, b.tier])))
+          ? "${join("-", sort([a.tier, b.tier]))}-${local.group[a.name] == local.group[b.name] ? "same" : "other"}"
+          : join("-", sort([a.tier, b.tier]))
+        )
       } if i < j
     ]
   ])
@@ -254,4 +287,12 @@ locals {
     for w in local.workers :
     tonumber(regex("^[0-9]+", w.memory)) * (lower(substr(w.memory, length(w.memory) - 1, 1)) == "g" ? 1024 : 1)
   ])
+}
+
+output "topology" {
+  description = "Generated nodes and links."
+  value = {
+    workers = [for w in local.workers : "${w.name} (${w.tier}${w.parent != "" ? ", parent ${w.parent}" : ""})"]
+    links   = [for l in local.links : "${l.a} <-> ${l.b}: ${l.rtt_ms} ms"]
+  }
 }

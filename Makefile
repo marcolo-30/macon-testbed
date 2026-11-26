@@ -1,13 +1,13 @@
 -include .env
 
-# Node counts (override on the command line: make stack-up EDGE=2 FOG=1 CLOUD=2)
-# or persist them in local.mk (git-ignored), e.g.:  EDGE := 2
+# Node counts (override on the command line: make stack-up FOG=2 EDGE_PER_FOG=2 CLOUD=1)
+# or persist them in local.mk (git-ignored), e.g.:  EDGE_PER_FOG := 2
 -include local.mk
-EDGE ?= 1
+EDGE_PER_FOG ?= 1
 FOG ?= 1
 CLOUD ?= 1
 RAM_BUDGET_MB ?= 9000
-export TF_VAR_edge_count := $(EDGE)
+export TF_VAR_edges_per_fog := $(EDGE_PER_FOG)
 export TF_VAR_fog_count := $(FOG)
 export TF_VAR_cloud_count := $(CLOUD)
 export TF_VAR_ram_budget_mb := $(RAM_BUDGET_MB)
@@ -101,8 +101,8 @@ status:        ## State of the three layers
 .PHONY: show-config cluster-plan
 
 show-config:   ## Effective node configuration
-	@echo "EDGE=$(EDGE) FOG=$(FOG) CLOUD=$(CLOUD) RAM_BUDGET_MB=$(RAM_BUDGET_MB)"
-	@echo "workers: $$(( $(EDGE) + $(FOG) + $(CLOUD) ))"
+	@echo "EDGE_PER_FOG=$(EDGE_PER_FOG) FOG=$(FOG) CLOUD=$(CLOUD) RAM_BUDGET_MB=$(RAM_BUDGET_MB)"
+	@echo "workers: $$(( $(FOG) * $(EDGE_PER_FOG) + $(FOG) + $(CLOUD) ))"
 
 cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 	@terraform -chdir=infra init -input=false >/dev/null
@@ -111,4 +111,10 @@ cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 .PHONY: verify
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
-	@EDGE=$(EDGE) FOG=$(FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
+	@EDGE_PER_FOG=$(EDGE_PER_FOG) FOG=$(FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
+
+.PHONY: topology
+
+topology:      ## Preview the nodes and links that cluster-up would create (applies nothing)
+	@terraform -chdir=infra init -input=false >/dev/null
+	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
