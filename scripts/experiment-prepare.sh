@@ -76,6 +76,31 @@ step "policy.conf"
 printf '%s\n' "$CONF" > agent/policy.conf
 cat agent/policy.conf
 
+step "manifest (code and configuration of this run)"
+mkdir -p "results/$RUN"
+RUN="$RUN" POLICY="$POLICY" PARAMS="$PARAMS" APP_NODE="$APP_NODE" NS="$NS" DEPLOY="$DEPLOY" \
+python3 - <<'PY'
+import datetime, json, os, subprocess
+e = os.environ
+git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
+status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout
+dirty = [line[3:] for line in status.splitlines() if line]   # "XY path": keep the leading space
+num = lambda k: int(e[k]) if e.get(k, "").isdigit() else None
+manifest = {
+    "run_id": e["RUN"],
+    "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    "git": {"sha": git("rev-parse", "HEAD"), "dirty": bool(dirty), "dirty_files": dirty},
+    "policy": {"name": e["POLICY"], "params": json.loads(e["PARAMS"])},
+    "app": {"namespace": e["NS"], "deployment": e["DEPLOY"], "start_node": e["APP_NODE"]},
+    "topology": {"fog": num("FOG"), "edge_per_fog": num("EDGE_PER_FOG"),
+                 "cloud": num("CLOUD"), "ram_budget_mb": num("RAM_BUDGET_MB")},
+}
+assert manifest["git"]["sha"], "no git SHA"
+path = os.path.join("results", e["RUN"], "manifest.json")
+json.dump(manifest, open(path, "w"), indent=1)
+print(f"{path}: sha={manifest['git']['sha'][:7]} dirty={manifest['git']['dirty']}")
+PY
+
 step "starting the agent (RUN_ID=$RUN)"
 RUN_ID=$RUN docker compose --profile agent up -d --build --force-recreate agent >/dev/null 2>&1 ||
   fail "could not start the agent: run 'make agent-up' to see the error"

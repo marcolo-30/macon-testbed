@@ -36,7 +36,8 @@ read -r DUR PEAK < <(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))
 echo "--- load: profile=$PROFILE seed=$SEED duration=${DUR}s peak=${PEAK} req/s -> $OUT"
 
 # 2. Script + schedule as a ConfigMap, then the Job (control plane, outside the nodes under test)
-kubectl -n "$NS" delete job "$JOB" --ignore-not-found >/dev/null
+# Wait until the previous Job and its pods are gone, so the waits below only see the new pod.
+kubectl -n "$NS" delete job "$JOB" --ignore-not-found --cascade=foreground --wait=true >/dev/null
 kubectl -n "$NS" create configmap "$JOB" --from-file=load.js=loadgen/load.js \
   --from-file=schedule.json="$OUT/load-schedule.json" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -f - >/dev/null <<EOF

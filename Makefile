@@ -120,10 +120,13 @@ cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
-.PHONY: experiment-prepare
+.PHONY: experiment-prepare experiment-collect
 
 experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
 	@./scripts/experiment-prepare.sh
+
+experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window: make experiment-collect RUN=exp001 [POST_S=60]
+	@./scripts/experiment-collect.py
 
 .PHONY: topology
 
