@@ -13,8 +13,18 @@ export TF_VAR_cloud_count := $(CLOUD)
 export TF_VAR_ram_budget_mb := $(RAM_BUDGET_MB)
 export
 
+.DEFAULT_GOAL := help
+
+.PHONY: help
+
+help:          ## List the commands (default when running plain `make`)
+	@awk 'BEGIN {FS = ":.*## "} /^##@/ {printf "\n\033[1m%s\033[0m\n", substr($$0, 5); next} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' Makefile
+	@echo
+	@echo "Topology: FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) (override on the command line or in local.mk)"
+
 .PHONY: preflight up down nuke cluster-up cluster-down bootstrap agent agent-up agent-logs agent-stop backup snapshot
 
+##@ Layers: management plane, cluster
 preflight:     ## Verify prerequisites
 	./scripts/preflight.sh
 
@@ -39,6 +49,7 @@ cluster-down:  ## Destroy the plane under test
 bootstrap:     ## Create XMPP accounts (idempotent)
 	./scripts/bootstrap.sh
 
+##@ MACON agent
 agent: agent-up
 
 agent-up:      ## Build and start the MACON agent (management plane + cluster must be up)
@@ -50,7 +61,8 @@ agent-logs:    ## Follow the agent log (Ctrl+C stops the log, not the agent)
 agent-stop:    ## Stop the agent (the rest of the stack keeps running)
 	docker compose --profile agent stop agent
 
-backup:
+##@ Data
+backup:        ## Back up the management volumes
 	./scripts/backup.sh
 
 snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp001
@@ -58,7 +70,8 @@ snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp00
 
 .PHONY: apps-up apps-down load-run load-stop load-profiles
 
-apps-up:       ## Deploy the QoS app and the load-generator script (needs the cluster)
+##@ Applications and load
+apps-up:       ## Deploy the QoS app (needs the cluster)
 	@k3d cluster list continuum >/dev/null 2>&1 || { echo "Cluster 'continuum' not found: run 'make cluster-up' first"; exit 1; }
 	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl wait --for=condition=Ready nodes --all --timeout=120s
 	terraform -chdir=workloads init -input=false
@@ -78,6 +91,7 @@ load-profiles: ## List load profiles
 
 .PHONY: stack-up stack-down stack-nuke status
 
+##@ Whole stack
 stack-up:      ## Create everything from scratch: management -> cluster -> apps
 	$(MAKE) up
 	$(MAKE) cluster-up
@@ -107,6 +121,7 @@ status:        ## State of the three layers
 
 .PHONY: show-config cluster-plan
 
+##@ Inspect (apply nothing)
 show-config:   ## Effective node configuration
 	@echo "EDGE_PER_FOG=$(EDGE_PER_FOG) FOG=$(FOG) CLOUD=$(CLOUD) RAM_BUDGET_MB=$(RAM_BUDGET_MB)"
 	@echo "workers: $$(( $(FOG) * $(EDGE_PER_FOG) + $(FOG) + $(CLOUD) ))"
@@ -115,6 +130,12 @@ cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 	@terraform -chdir=infra init -input=false >/dev/null
 	@terraform -chdir=infra plan -no-color 2>&1 | grep -E "must be replaced|will be created|will be destroyed|Plan:|No changes|Error|ceilings" || true
 
+.PHONY: topology
+
+topology:      ## Preview the nodes and links that cluster-up would create (applies nothing)
+	@terraform -chdir=infra init -input=false >/dev/null
+	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
+
 .PHONY: verify
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
@@ -122,14 +143,9 @@ verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to c
 
 .PHONY: experiment-prepare experiment-collect
 
+##@ Experiments
 experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
 	@./scripts/experiment-prepare.sh
 
 experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window: make experiment-collect RUN=exp001 [POST_S=60]
 	@./scripts/experiment-collect.py
-
-.PHONY: topology
-
-topology:      ## Preview the nodes and links that cluster-up would create (applies nothing)
-	@terraform -chdir=infra init -input=false >/dev/null
-	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
