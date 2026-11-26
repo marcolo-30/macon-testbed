@@ -17,6 +17,8 @@ NS=apps
 DEPLOY=qos-app
 QUIET_RPS=0.1          # app considered idle below this request rate
 QUIET_TIMEOUT_S=180
+NODE_IDLE_CORES=0.15   # every node below this CPU (idle nodes use ~0.02-0.04)
+IDLE_CHECKS=3           # consecutive idle checks, 5 s apart (= one 15 s rate window)
 AGENT_TIMEOUT_S=90
 
 fail() { echo "ABORTED: $*" >&2; exit 1; }
@@ -47,34 +49,58 @@ print(json.dumps({"policy": os.environ["POLICY_FILE"], "params": params}))
 [ -n "$CONF" ] || fail "empty policy.conf content"
 echo "run=$RUN policy=$POLICY params=$PARAMS app_node=$APP_NODE"
 
-# 2. Clean state ---------------------------------------------------------------
+# 2. Clean state (identical before every run, so runs are comparable) ----------
 step "stopping load and agent"
-kubectl -n "$NS" delete job k6-load --ignore-not-found >/dev/null
+kubectl -n "$NS" delete job k6-load --ignore-not-found --cascade=foreground --wait=true >/dev/null
 docker compose --profile agent stop agent >/dev/null 2>&1 || true
 
-step "placing $DEPLOY on $APP_NODE"
-kubectl -n "$NS" patch deploy "$DEPLOY" --type strategic \
-  -p "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"continuum/name\":\"$APP_NODE\"}}}}}" >/dev/null
+# Always a fresh app pod on the start node: the nodeSelector and a per-run
+# annotation change together, so there is exactly one rollout even if the app
+# was already there (no queue, cache or warm-up carried over from the last run).
+step "fresh $DEPLOY pod on $APP_NODE"
+kubectl -n "$NS" patch deploy "$DEPLOY" --type strategic -p "{\"spec\":{\"template\":{
+  \"metadata\":{\"annotations\":{\"macon/run\":\"$RUN\"}},
+  \"spec\":{\"nodeSelector\":{\"continuum/name\":\"$APP_NODE\"}}}}}" >/dev/null
 kubectl -n "$NS" rollout status deploy/"$DEPLOY" --timeout=180s >/dev/null
 WANT=$(kubectl get nodes -l "continuum/name=$APP_NODE" -o jsonpath='{.items[0].metadata.name}')
 # rollout status returns while the old pod is still terminating: wait until the
-# only pod left is the new one, on the start node.
+# only pod left in the namespace is the new one, Ready, on the start node.
 deadline=$((SECONDS + 120))
-until [ "$(kubectl -n "$NS" get pods -l app="$DEPLOY" -o jsonpath='{.items[*].spec.nodeName}')" = "$WANT" ]; do
-  [ $SECONDS -lt $deadline ] || fail "$DEPLOY not alone on $WANT ($APP_NODE) after 120s"
+until [ "$(kubectl -n "$NS" get pods -o jsonpath='{range .items[*]}{.spec.nodeName}:{.status.conditions[?(@.type=="Ready")].status}:{.metadata.annotations.macon/run} {end}')" = "$WANT:True:$RUN " ]; do
+  [ $SECONDS -lt $deadline ] || fail "$DEPLOY not alone and Ready on $WANT ($APP_NODE) after 120s"
   sleep 2
 done
 
-step "waiting for the app to be idle (< $QUIET_RPS req/s)"
-deadline=$((SECONDS + QUIET_TIMEOUT_S))
-while :; do
-  rps=$(curl -s localhost:9090/api/v1/query \
-    --data-urlencode 'query=sum(rate(app_requests_total[30s]))' |
-    python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "0")')
-  python3 -c "import sys; sys.exit(0 if float('$rps') < $QUIET_RPS else 1)" && break
-  [ $SECONDS -lt $deadline ] || fail "app still receiving $rps req/s after ${QUIET_TIMEOUT_S}s"
-  sleep 5
+# Idle: no requests to the app and every node near its baseline CPU, for
+# IDLE_CHECKS consecutive checks (one rate window), so the load of the previous
+# run (and its draining pods) is gone from the metrics too.
+step "waiting until the app and all nodes are idle"
+deadline=$((SECONDS + QUIET_TIMEOUT_S)); ok=0
+while [ $ok -lt $IDLE_CHECKS ]; do
+  BASELINE=$(python3 - <<'PY'
+import json, urllib.parse, urllib.request
+def q(expr):
+    u = "http://localhost:9090/api/v1/query?" + urllib.parse.urlencode({"query": expr})
+    return json.load(urllib.request.urlopen(u, timeout=10))["data"]["result"]
+rps = q("sum(rate(app_requests_total[15s]))")
+cpu = {r["metric"]["continuum_node"]: round(float(r["value"][1]), 3)
+       for r in q("k8s_node_cpu_utilization_ratio") if r["metric"].get("continuum_node")}
+print(json.dumps({"app_rps": round(float(rps[0]["value"][1]), 3) if rps else 0.0, "node_cpu_cores": cpu}))
+PY
+)
+  if python3 -c "
+import json, sys
+b = json.loads(sys.argv[1])
+sys.exit(0 if b['app_rps'] < $QUIET_RPS and b['node_cpu_cores'] and max(b['node_cpu_cores'].values()) < $NODE_IDLE_CORES else 1)" "$BASELINE"; then
+    ok=$((ok + 1))
+  else
+    ok=0
+  fi
+  [ $SECONDS -lt $deadline ] || fail "not idle after ${QUIET_TIMEOUT_S}s: $BASELINE"
+  [ $ok -ge $IDLE_CHECKS ] || sleep 5
 done
+APP_POD=$(kubectl -n "$NS" get pods -l app="$DEPLOY" -o jsonpath='{.items[0].metadata.name}')
+echo "idle: $BASELINE"
 
 # 3. Policy and agent ----------------------------------------------------------
 step "policy.conf"
@@ -84,6 +110,7 @@ cat agent/policy.conf
 step "manifest (code and configuration of this run)"
 mkdir -p "results/$RUN"
 RUN="$RUN" POLICY="$POLICY" PARAMS="$PARAMS" APP_NODE="$APP_NODE" NS="$NS" DEPLOY="$DEPLOY" \
+BASELINE="$BASELINE" APP_POD="$APP_POD" \
 python3 - <<'PY'
 import datetime, json, os, subprocess
 e = os.environ
@@ -96,7 +123,9 @@ manifest = {
     "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     "git": {"sha": git("rev-parse", "HEAD"), "dirty": bool(dirty), "dirty_files": dirty},
     "policy": {"name": e["POLICY"], "params": json.loads(e["PARAMS"])},
-    "app": {"namespace": e["NS"], "deployment": e["DEPLOY"], "start_node": e["APP_NODE"]},
+    "app": {"namespace": e["NS"], "deployment": e["DEPLOY"], "start_node": e["APP_NODE"],
+            "pod": e["APP_POD"]},
+    "baseline": json.loads(e["BASELINE"]),   # state checked right before the run
     "topology": {"fog": num("FOG"), "edge_per_fog": num("EDGE_PER_FOG"),
                  "cloud": num("CLOUD"), "ram_budget_mb": num("RAM_BUDGET_MB")},
 }
