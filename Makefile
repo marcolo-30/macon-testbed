@@ -141,9 +141,15 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
-.PHONY: experiment-prepare experiment-collect experiment-summary plot
+.PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot
 
 ##@ Experiments
+experiment:    ## Full runs: make experiment RUN=cmp POLICY=threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
+	@./scripts/experiment-run.sh
+
+experiments-table:  ## All runs -> results/summary.csv, mean +- sd per policy and profile
+	@./scripts/experiments-table.py
+
 experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
 	@./scripts/experiment-prepare.sh
 

@@ -65,7 +65,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[30s]))) * 1000",
+          "expr": "histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000",
           "legendFormat": "p95 {{continuum_node}}"
         }
       ]
@@ -111,7 +111,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[30s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[30s])) * 1000",
+          "expr": "sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000",
           "legendFormat": "mean {{continuum_node}}"
         }
       ]
@@ -157,7 +157,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[30s]))",
+          "expr": "sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))",
           "legendFormat": "{{continuum_node}}"
         }
       ]

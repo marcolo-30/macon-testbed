@@ -109,7 +109,7 @@ def main():
             served[t] = served.get(t, 0) + v
     if served:
         sx = sorted(served)
-        ax_load.plot(sx, [served[t] for t in sx], color=TEXT, lw=2, label="served (app, 30 s rate)")
+        ax_load.plot(sx, [served[t] for t in sx], color=TEXT, lw=2, label=f"served (app, {manifest.get('rate_window', '30s')} rate)")
     style(ax_load, "req/s")
     ax_load.legend(loc="upper left", frameon=False, fontsize=8)
     ax_load.set_ylim(bottom=0)

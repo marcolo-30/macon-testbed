@@ -10,12 +10,12 @@ SUM = f"app_request_duration_seconds_sum{{{NODE}}}"
 COUNT = f"app_request_duration_seconds_count{{{NODE}}}"
 
 QUERIES = {
-    "rps": f"sum(rate(app_requests_total{{{NODE}}}[30s]))",
+    "rps": f"sum(rate(app_requests_total{{{NODE}}}[15s]))",
     "p95": (
         "histogram_quantile(0.95, sum by (le) "
-        f"(rate({BUCKET}[30s]))) * 1000"
+        f"(rate({BUCKET}[15s]))) * 1000"
     ),
-    "mean": f"sum(rate({SUM}[30s])) / sum(rate({COUNT}[30s])) * 1000",
+    "mean": f"sum(rate({SUM}[15s])) / sum(rate({COUNT}[15s])) * 1000",
     "cpu": f"k8s_node_cpu_utilization_ratio{{{NODE}}}",
 }
 

@@ -55,10 +55,14 @@ step "placing $DEPLOY on $APP_NODE"
 kubectl -n "$NS" patch deploy "$DEPLOY" --type strategic \
   -p "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"continuum/name\":\"$APP_NODE\"}}}}}" >/dev/null
 kubectl -n "$NS" rollout status deploy/"$DEPLOY" --timeout=180s >/dev/null
-NODE=$(kubectl -n "$NS" get pods -l app="$DEPLOY" --field-selector=status.phase=Running \
-  -o jsonpath='{.items[*].spec.nodeName}')
 WANT=$(kubectl get nodes -l "continuum/name=$APP_NODE" -o jsonpath='{.items[0].metadata.name}')
-[ "$NODE" = "$WANT" ] || fail "$DEPLOY runs on '$NODE', expected $WANT ($APP_NODE)"
+# rollout status returns while the old pod is still terminating: wait until the
+# only pod left is the new one, on the start node.
+deadline=$((SECONDS + 120))
+until [ "$(kubectl -n "$NS" get pods -l app="$DEPLOY" -o jsonpath='{.items[*].spec.nodeName}')" = "$WANT" ]; do
+  [ $SECONDS -lt $deadline ] || fail "$DEPLOY not alone on $WANT ($APP_NODE) after 120s"
+  sleep 2
+done
 
 step "waiting for the app to be idle (< $QUIET_RPS req/s)"
 deadline=$((SECONDS + QUIET_TIMEOUT_S))

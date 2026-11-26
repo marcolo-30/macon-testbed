@@ -8,8 +8,9 @@ Per migration:
   detection_s  first sample with p95 > SLO  -> decision (migration_planned)
   rollout_s    nodeSelector patch -> app Ready on the target (agent measurement)
   recovery_s   migration_done -> first sample with p95 <= SLO again
-Server-side p95 comes from a 30 s rate window, so it lags reality by up to
-~30 s; detection and recovery include that lag (same for every policy).
+Server-side p95 comes from a rate window (manifest rate_window, 15 s), so it
+lags reality by up to one window; detection and recovery include that lag
+(same for every policy).
 
 Usage: make experiment-summary RUN=exp001
 """
@@ -177,6 +178,7 @@ def main():
         "git_sha": manifest.get("git", {}).get("sha"),
         "git_dirty": manifest.get("git", {}).get("dirty"),
         "slo_p95_ms": slo,
+        "rate_window": manifest.get("rate_window", "30s"),
         "server": server,
         "client": client,
         "migrations": migrations,

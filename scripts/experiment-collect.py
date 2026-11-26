@@ -23,19 +23,20 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 PROM = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
 KUBECONFIG = os.path.join(ROOT, "infra", ".generated", "kubeconfig-continuum.yaml")
 STEP_S = 5   # = Prometheus scrape interval
+RATE_WINDOW = "15s"   # >= 3 scrapes; same window as agent/metrics.conf
 
 # name -> (PromQL, labels kept as columns). Same definitions the agent uses.
 QUERIES = {
     # App-level p95 (all nodes together): the per-node series of the origin keeps
-    # its old slow requests for 30 s after a migration.
+    # its old slow requests for one rate window after a migration.
     "app_p95_ms_all": ("histogram_quantile(0.95, sum by (le) "
-                       "(rate(app_request_duration_seconds_bucket[30s]))) * 1000", []),
+                       "(rate(app_request_duration_seconds_bucket[%(win)s]))) * 1000", []),
     "app_p95_ms": ("histogram_quantile(0.95, sum by (le, continuum_node) "
-                   "(rate(app_request_duration_seconds_bucket[30s]))) * 1000", ["continuum_node"]),
+                   "(rate(app_request_duration_seconds_bucket[%(win)s]))) * 1000", ["continuum_node"]),
     "app_p50_ms": ("histogram_quantile(0.50, sum by (le, continuum_node) "
-                   "(rate(app_request_duration_seconds_bucket[30s]))) * 1000", ["continuum_node"]),
-    "app_rps": ("sum by (continuum_node) (rate(app_requests_total[30s]))", ["continuum_node"]),
-    "app_error_rps": ('sum by (continuum_node) (rate(app_requests_total{http_status_code!~"2.."}[30s]))',
+                   "(rate(app_request_duration_seconds_bucket[%(win)s]))) * 1000", ["continuum_node"]),
+    "app_rps": ("sum by (continuum_node) (rate(app_requests_total[%(win)s]))", ["continuum_node"]),
+    "app_error_rps": ('sum by (continuum_node) (rate(app_requests_total{http_status_code!~"2.."}[%(win)s]))',
                       ["continuum_node"]),
     "node_cpu_cores": ("k8s_node_cpu_utilization_ratio", ["continuum_node"]),
     "node_mem_bytes": ("k8s_node_memory_working_set_bytes", ["continuum_node"]),
@@ -173,7 +174,7 @@ def main():
     print(f"--- series {iso(start)} -> {iso(end)} (step {STEP_S}s)")
     rows, counts = [], {}
     for name, (query, label_cols) in QUERIES.items():
-        query = query % {"run": run_id} if "%(run)s" in query else query
+        query = query % {"run": run_id, "win": RATE_WINDOW}
         result = prom_range(query, start, end)
         counts[name] = len(result)
         for series in result:
@@ -202,7 +203,8 @@ def main():
         "window": {"start_utc": iso(start), "end_utc": iso(end), "pre_s": pre, "post_s": post,
                    "step_s": STEP_S},
         "load": load,
-        "queries": {k: q for k, (q, _) in QUERIES.items()},
+        "rate_window": RATE_WINDOW,
+        "queries": {k: q % {"run": run_id, "win": RATE_WINDOW} for k, (q, _) in QUERIES.items()},
         "nodes": nodes_info(),
         "versions": versions(),
         "host": host_info(),
