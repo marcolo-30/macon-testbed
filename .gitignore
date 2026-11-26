@@ -17,3 +17,6 @@ workloads/.generated/
 local.mk
 
 CLAUDE*
+
+# Agent policy selection: written per run by experiment-prepare (see agent/policy.conf.example)
+agent/policy.conf

@@ -1,0 +1,43 @@
+// Open-model load driven by a generated schedule (scripts/loadgen-schedule.py).
+// Same profile + seed -> same arrival-rate stages and the same CPU cost per request index.
+import http from 'k6/http';
+import exec from 'k6/execution';
+
+const schedule = JSON.parse(open('/scripts/schedule.json'));
+
+export const options = {
+  discardResponseBodies: true,
+  summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
+  scenarios: {
+    load: {
+      executor: 'ramping-arrival-rate',
+      startRate: schedule.start_rate,
+      timeUnit: '1s',
+      // Enough VUs up front: a saturated node holds requests for seconds, and
+      // allocating VUs late shows up as dropped iterations (a k6 artifact).
+      preAllocatedVUs: Math.min(400, Math.max(50, schedule.peak_rate * 10)),
+      maxVUs: 600,
+      stages: schedule.stages,
+    },
+  },
+};
+
+// Deterministic uniform number in [0, 1) for request number i (no Math.random: it has no seed).
+function unit(seed, i) {
+  let t = (seed * 0x9e3779b1 + i * 0x85ebca77) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+export default function () {
+  const cost = schedule.cpu_ms;
+  const i = exec.scenario.iterationInTest;
+  const ms = cost.jitter ? cost.mean * (1 + cost.jitter * (2 * unit(schedule.seed, i) - 1)) : cost.mean;
+  http.get(`http://qos-app.apps:8080/work?cpu_ms=${ms.toFixed(1)}`, { tags: { name: 'work' } });
+}
+
+// One machine-readable line; scripts/load-run.sh extracts it to k6-summary.json.
+export function handleSummary(data) {
+  return { stdout: 'K6_SUMMARY ' + JSON.stringify({ metrics: data.metrics, state: data.state }) + '\n' };
+}

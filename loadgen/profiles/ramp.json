@@ -1,0 +1,13 @@
+{
+  "description": "The original v0.3 ramp (5 -> 12 -> 25 -> 5 req/s, 2.5 min). No randomness: every seed gives the same load.",
+  "start_rate": 5,
+  "max_rate": 60,
+  "cycles": 1,
+  "cpu_ms": {"mean": 50, "jitter": 0.0},
+  "segments": [
+    {"type": "ramp", "to": 5, "duration": 30},
+    {"type": "ramp", "to": 12, "duration": 30},
+    {"type": "ramp", "to": 25, "duration": 60},
+    {"type": "ramp", "to": 5, "duration": 30}
+  ]
+}

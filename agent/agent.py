@@ -183,8 +183,10 @@ class MonitorBehaviour(PeriodicBehaviour):
     def check_for_policy_change(self):
         agent = self.agent
         try:
-            with open(agent.policy_conf_path, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
+            raw = ""   # no policy.conf (it is git-ignored) -> passive
+            if os.path.exists(agent.policy_conf_path):
+                with open(agent.policy_conf_path, "r", encoding="utf-8") as f:
+                    raw = f.read().strip()
             conf = json.loads(raw) if raw else {}
             name = (conf.get("policy") or "").removesuffix(".py")
             params = conf.get("params") or {}

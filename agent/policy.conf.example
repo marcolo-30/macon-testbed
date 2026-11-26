@@ -1,0 +1,1 @@
+{"policy": "threshold", "params": {"p95_ms_max": 300, "sustain": 3, "target": "fog-1"}}

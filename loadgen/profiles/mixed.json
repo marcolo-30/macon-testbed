@@ -1,0 +1,16 @@
+{
+  "description": "Two cycles of: baseline, short spike, baseline, high plateau, sine, random walk. edge-1 (1 core, 50 ms/request) saturates near 18-20 req/s.",
+  "start_rate": 5,
+  "max_rate": 60,
+  "cycles": 2,
+  "resolution_s": 5,
+  "cpu_ms": {"mean": 50, "jitter": 0.3},
+  "segments": [
+    {"type": "hold", "rate": [4, 6], "duration": [40, 60]},
+    {"type": "spike", "peak": [28, 35], "rise": 5, "hold": [8, 15], "fall": 5},
+    {"type": "hold", "rate": [4, 6], "duration": 30},
+    {"type": "hold", "rate": [18, 24], "duration": [60, 90]},
+    {"type": "sine", "base": [10, 14], "amplitude": [6, 10], "period": [40, 60], "cycles": 2},
+    {"type": "walk", "mean": 8, "sigma": 2, "duration": 40}
+  ]
+}
