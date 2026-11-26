@@ -7,47 +7,84 @@ Reproducible testbed for MACON experiments, split into two planes:
 
 ```
 ┌─ MANAGEMENT PLANE (docker compose) ─────┐        ┌─ PLANE UNDER TEST (k3d + Terraform) ───┐
-│ SPADE agent ←→ XMPP (ejabberd)          │        │ edge-1      fog-1       cloud-1        │
-│ OTel Collector → Prometheus → Grafana   │ ◄───── │ OTel agent  OTel agent  OTel agent     │
-│ ./results (experiment output)           │  OTLP  │ netprobe    netprobe    netprobe       │
-│                                         │ ─────► │ (netem latency between the nodes)      │
+│ SPADE agent ←→ XMPP (ejabberd)          │        │ edge-1 edge-2   edge-3 edge-4          │
+│ OTel Collector → Prometheus → Grafana   │ ◄───── │     fog-1           fog-2              │
+│ ./results (experiment output)           │  OTLP  │            cloud-1                     │
+│                                         │ ─────► │ OTel agent + netprobe on every node    │
 └─────────────────────────────────────────┘ kube   └────────────────────────────────────────┘
                                             config
 ```
 
 ## Project status
 
-**Current version:** `v0.3.0` (2026-11-14)
+**Current version:** `v0.3.1` (2026-11-26)
 
 | Tag | Milestone | Status |
 |---|---|---|
 | `v0.1.0` | Management plane + k3d cluster with edge/fog/cloud workers (Terraform) | Done |
 | `v0.2.0` | Per-link network latency, connected planes, node metrics in Grafana, logical node names | Done |
-| `v0.3.0` | Synthetic QoS application, k6 load generator, inter-node latency probe, pinned versions | Done |
+| `v0.3.0` | QoS application, k6 load generator, inter-node latency probe, pinned versions | Done |
+| `v0.3.1` | Configurable hierarchical topology (fog groups, edges per fog), one-command `stack-up`/`stack-down`/`status`, `make verify` | Done |
 | `v0.4.0` | Adapted MACON agent + migration actuator | Planned |
 | `v1.0.0` | First complete, reproducible experiment (paper release) | Planned |
 
-**Independent processes**
+**Everyday commands**
 
-| Process | Commands | What it manages |
+| Goal | Command |
+|---|---|
+| Create everything from scratch (management, cluster, apps) | `make stack-up` |
+| Check the three layers against the topology | `make verify` |
+| Show the state of every layer | `make status` |
+| Stop everything, keep the data (volumes) | `make stack-down` |
+| Delete everything, volumes included (asks for confirmation) | `make stack-nuke` |
+| Run one k6 load ramp (about 2.5 min) | `make load-run` |
+| Preview the nodes and links a topology would create | `make topology` |
+| Preview what `cluster-up` would change | `make cluster-plan` |
+
+Each layer also has its own commands, so one layer can be recreated without touching the others:
+`make up` / `make down` (management plane), `make cluster-up` / `make cluster-down` (plane under test, `infra/`), `make apps-up` / `make apps-down` (applications, `workloads/`).
+
+**Topology**
+
+The plane under test is a hierarchy: every edge node hangs from a fog node, and the fog nodes hang from the cloud. It is set with three parameters, on the command line or once in `local.mk` (git-ignored):
+
+| Parameter | Meaning | Default |
 |---|---|---|
-| Management plane | `make up` / `make down` | ejabberd, Prometheus, Grafana, OTel Collector |
-| Plane under test | `make cluster-up` / `make cluster-down` | `infra/`: k3d cluster, limits, latency, OTel agents, network probe |
-| Applications | `make apps-up` / `make apps-down` | `workloads/`: QoS app and the k6 script |
-| Load | `make load-run` / `make load-stop` | One k6 ramp against the QoS app |
+| `FOG` | Number of fog nodes | 1 |
+| `EDGE_PER_FOG` | Edge nodes under each fog node (total edge = `FOG` x `EDGE_PER_FOG`) | 1 |
+| `CLOUD` | Number of cloud nodes | 1 |
+| `RAM_BUDGET_MB` | Safety limit for the sum of the workers' memory ceilings | 9000 |
 
-**What works in v0.3.0**
+Example: `make stack-up FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000` creates 7 workers: `edge-1` and `edge-2` under `fog-1`, `edge-3` and `edge-4` under `fog-2`, and `cloud-1`.
+Pass the same values to `make verify`, or keep them in `local.mk`. Changing the number of nodes recreates the cluster (the applications are deployed again).
 
-- Plane under test with `edge-1`, `fog-1` and `cloud-1`: CPU/memory limits (cgroups), per-link latency, jitter and loss (`tc netem`).
-- Synthetic QoS application: each request consumes a configurable amount of CPU time, so QoS (request latency) degrades when the node is saturated.
+Design round-trip time between nodes (emulated with `tc netem`, plus jitter and loss; the values are design assumptions, not measurements):
+
+| Link | RTT |
+|---|---|
+| edge and its own fog | 10 ms |
+| two edge nodes under the same fog | 20 ms |
+| edge and the fog of another group | 30 ms |
+| two edge nodes under different fogs | 40 ms |
+| fog and fog | 20 ms |
+| fog and cloud | 40 ms |
+| edge and cloud | 50 ms |
+
+Node profiles (CPU quota and memory ceiling, enforced with cgroups): edge 1 CPU / 1 GB, fog 2 CPUs / 2 GB, cloud 4 CPUs / 4 GB. The ceilings are limits, not reservations: with 7 workers the whole stack uses about 3.5 GiB at rest.
+
+**What works in v0.3.1**
+
+- Plane under test with configurable edge, fog and cloud nodes: CPU/memory limits, per-link latency, jitter and loss.
+- Synthetic QoS application: each request consumes a configurable amount of CPU time, so request latency degrades when the node is saturated.
 - k6 load ramp that drives `edge-1` past its CPU quota.
-- Inter-node latency probe (TCP connect time between nodes, about one RTT).
+- Inter-node latency probe (TCP connect time between nodes, about one round trip).
 - Grafana dashboards as code: `Continuum / Nodes`, `Continuum / QoS app`, `Continuum / Network`.
+- `make verify`: checks the three layers (35 checks for the 7-node topology) and compares the measured median latency of every link with its design value.
 - Reproducible versions: images pinned by digest, exact Python dependencies.
 
 **Node identity**
 
-Nodes are identified by labels, not by container names. Add a node by adding one entry to `workers` in `infra/variables.tf`.
+Nodes are identified by labels, not by container names.
 
 | Kubernetes label | Prometheus label | Meaning | Example |
 |---|---|---|---|
@@ -55,16 +92,19 @@ Nodes are identified by labels, not by container names. Add a node by adding one
 | `continuum/tier` | `continuum_tier` | Continuum level | `edge`, `fog`, `cloud` |
 | `continuum/profile` | `continuum_profile` | Hardware class | `rpi`, `gateway`, `vm` |
 | `continuum/type` | `continuum_type` | Emulated or real | `sim`, `real` |
+| `continuum/parent` | (not exported) | Fog node an edge node hangs from | `fog-1` |
 
-**Tested with:** Terraform v1.17.2, k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1.
+**Tested with:** Terraform v1.17.2, k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0.
 
 **Known limitations**
 
 - The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
 - All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
+- All nodes of a tier share one profile, and the same-tier link values are assumptions.
 - Application QoS is measured on the server side and does not include network latency.
 - The latency probe measures TCP connect time: the median is the link latency; lost packets only show up in the tail (p99) and in the failure counter.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
+- The QoS application is pinned to `edge-1`; moving it is the job of the MACON agent (v0.4.0).
 - The agent image (`agent/Dockerfile`) is not pinned yet; it will be when the MACON agent code is adapted.
 
 ## 1. Prerequisites
