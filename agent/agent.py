@@ -13,6 +13,7 @@ import datetime
 import importlib.util
 import json
 import os
+import signal
 import time
 
 import httpx
@@ -23,10 +24,30 @@ from spade.behaviour import OneShotBehaviour, PeriodicBehaviour
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+EVENTS = {"file": None, "run_id": None}
+
+
+def open_event_log():
+    """Append events to $RESULTS_DIR/<RUN_ID>/events.jsonl (one JSON object per line)."""
+    run_id = os.environ.get("RUN_ID") or (
+        "agent-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S"))
+    results_dir = os.environ.get("RESULTS_DIR", os.path.join(HERE, "..", "results"))
+    run_dir = os.path.join(results_dir, run_id)
+    os.makedirs(run_dir, exist_ok=True)
+    EVENTS["file"] = open(os.path.join(run_dir, "events.jsonl"), "a", encoding="utf-8")
+    EVENTS["run_id"] = run_id
+    return run_dir
+
+
 def log_event(kind, **fields):
-    """Structured event line. For now it only prints; persistence comes later."""
+    """Structured event: printed and, if open, appended to events.jsonl."""
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    print("[event] " + json.dumps({"t": now, "kind": kind, **fields}, default=str))
+    line = json.dumps({"t": now, "run_id": EVENTS["run_id"], "kind": kind, **fields},
+                      default=str)
+    print("[event] " + line)
+    if EVENTS["file"]:
+        EVENTS["file"].write(line + "\n")
+        EVENTS["file"].flush()
 
 
 def to_float(value):
@@ -120,6 +141,7 @@ class MonitorBehaviour(PeriodicBehaviour):
             new_policy.params = params
 
             agent.policy = new_policy
+            agent.policy_name = name or "passive"
             agent.policy_signature = signature
             log_event("policy_changed", policy=name or "passive", params=params)
         except Exception as e:
@@ -232,7 +254,8 @@ class PlanBehaviour(OneShotBehaviour):
 
         agent.knowledge["target_node"] = target
         log_event("migration_planned", origin=agent.current_node, target=target,
-                  reason=reason, policy=type(agent.policy).__name__)
+                  reason=reason, policy=agent.policy_name,
+                  params=getattr(agent.policy, "params", {}))
         agent.add_behaviour(ExecuteBehaviour())
 
 
@@ -374,6 +397,7 @@ class ClusterAgent(spade.agent.Agent):
         self.policy_conf_path = os.path.join(config_dir, "policy.conf")
         self.metrics_conf_path = os.path.join(config_dir, "metrics.conf")
         self.policy = PassivePolicy(self)
+        self.policy_name = "passive"
         self.policy_signature = None
         self.active_metrics = {}
         self.current_metrics_mtime = 0.0
@@ -397,16 +421,28 @@ class ClusterAgent(spade.agent.Agent):
 
 async def main():
     env = os.environ.get
+    run_dir = open_event_log()
+    print(f"Events -> {run_dir}/events.jsonl")
+
+    # docker stop sends SIGTERM; Ctrl+C sends SIGINT. Both stop the agent cleanly.
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+
     jid = f"{env('AGENT_USER', 'cluster_agent')}@{env('XMPP_DOMAIN', 'localhost')}"
     agent = ClusterAgent(jid, env("AGENT_PASSWORD", "change-me"), verify_security=False)
     await agent.start(auto_register=True)
-    print(f"Agent running as {jid}. Press Ctrl+C to stop.")
-    try:
-        while agent.is_alive():
-            await asyncio.sleep(1)
-    except KeyboardInterrupt:
-        pass
+    print(f"Agent running as {jid}. Stop with Ctrl+C or docker stop.")
+    while agent.is_alive() and not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=1)
+        except asyncio.TimeoutError:
+            pass
     await agent.stop()
+    log_event("agent_stopped", node=agent.current_node,
+              migration_in_flight=agent.migration_in_flight)
+    EVENTS["file"].close()
     print("Agent stopped.")
 
 

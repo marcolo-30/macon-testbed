@@ -67,6 +67,8 @@ services:
     profiles: ["agent"]
     build: ./agent
     restart: unless-stopped
+    # Host UID/GID so results/ files stay owned by you (kubeconfig is mode 600).
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
     environment:
       XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
       AGENT_USER: ${AGENT_USER:-macon_agent}
@@ -74,6 +76,7 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       OTLP_ENDPOINT: http://otel-collector:4317
       RESULTS_DIR: /results
+      RUN_ID: ${RUN_ID:-}                  # events -> results/<RUN_ID>/events.jsonl (default agent-<UTC time>)
       # The whole directory is mounted: make cluster-up rewrites the file, and a
       # single-file bind mount would keep pointing to the old one.
       KUBECONFIG: /kube/kubeconfig-continuum.yaml
