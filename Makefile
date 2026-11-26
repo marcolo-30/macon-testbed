@@ -141,7 +141,7 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
-.PHONY: experiment-prepare experiment-collect experiment-summary
+.PHONY: experiment-prepare experiment-collect experiment-summary plot
 
 ##@ Experiments
 experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
@@ -152,3 +152,7 @@ experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window:
 
 experiment-summary:  ## Stage 4: derived metrics and cost J -> summary.json: make experiment-summary RUN=exp001
 	@./scripts/experiment-summary.py
+
+plot:          ## QoS-over-time figure of a run -> results/<RUN>/qos.png + qos.pdf: make plot RUN=exp001
+	@docker build -q -t macon-plot tools/plot >/dev/null
+	@docker run --rm --user $$(id -u):$$(id -g) -e RUN=$(RUN) -v $(CURDIR):/work macon-plot python scripts/plot-run.py
