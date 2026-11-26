@@ -1,4 +1,5 @@
-# Direct deps: spade, greenlet (needed by SQLAlchemy 2.1 inside spade), kubernetes, httpx.
+# Direct deps: spade, greenlet (needed by SQLAlchemy 2.1 inside spade), kubernetes, httpx,
+# opentelemetry-sdk, opentelemetry-exporter-otlp-proto-grpc.
 # Full freeze from python:3.12-slim (same digest as the Dockerfile).
 aiodns==4.0.4
 aiofiles==25.1.0
@@ -21,7 +22,9 @@ click==8.5.1
 cryptography==50.0.2
 durationpy==0.12
 frozenlist==1.8.0
+googleapis-common-protos==1.76.0
 greenlet==3.5.6
+grpcio==1.85.4
 h11==0.16.0
 httpcore==1.0.9
 httpx==0.29.0
@@ -37,8 +40,16 @@ mdurl==0.1.2
 multidict==7.2.1
 nanoid==2.0.0
 oauthlib==4.0.1
+opentelemetry-api==1.45.2
+opentelemetry-exporter-otlp-common==0.66b2
+opentelemetry-exporter-otlp-proto-common==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-proto==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-semantic-conventions==0.66b2
 packaging==26.2
 propcache==0.5.4
+protobuf==7.36.2
 pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycares==5.2.1

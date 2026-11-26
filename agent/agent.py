@@ -50,6 +50,73 @@ def log_event(kind, **fields):
         EVENTS["file"].flush()
 
 
+class Telemetry:
+    """Agent metrics over OTLP -> Collector -> Prometheus (labels: run_id, service_name).
+
+    macon_app_placement{continuum_node}  1 where the app runs now, 0 elsewhere
+    macon_agent_policy{policy}           1 for the active policy
+    macon_migrations_total{policy,result}  result = ok | failed
+    macon_last_migration_seconds{policy}   duration of the last successful migration
+    Without OTLP_ENDPOINT every call is a no-op.
+    """
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.provider = None
+        endpoint = os.environ.get("OTLP_ENDPOINT")
+        if endpoint:
+            from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+            from opentelemetry.sdk.metrics import MeterProvider
+            from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+            from opentelemetry.sdk.resources import Resource
+            reader = PeriodicExportingMetricReader(
+                OTLPMetricExporter(endpoint=endpoint, insecure=True),
+                export_interval_millis=int(float(os.environ.get("METRICS_EXPORT_S", "5")) * 1000))
+            resource = Resource.create({"service.name": "macon-agent",
+                                        "run_id": EVENTS["run_id"] or ""})
+            self.provider = MeterProvider(resource=resource, metric_readers=[reader])
+            meter = self.provider.get_meter("macon-agent")
+        else:
+            from opentelemetry.metrics import NoOpMeter
+            meter = NoOpMeter("macon-agent")
+
+        meter.create_observable_gauge(
+            "macon_app_placement", callbacks=[self._placement],
+            description="1 on the node where the application runs, 0 on the others")
+        meter.create_observable_gauge(
+            "macon_agent_policy", callbacks=[self._policy],
+            description="1 for the active policy")
+        self.migrations = meter.create_counter(
+            "macon_migrations", description="Migrations executed by the agent")
+        self.last_duration = meter.create_gauge(
+            "macon_last_migration_seconds", unit="",
+            description="Seconds from the nodeSelector patch to the app Ready on the target")
+
+    def _placement(self, options):
+        from opentelemetry.metrics import Observation
+        agent = self.agent
+        return [Observation(1 if name == agent.current_node else 0, {"continuum_node": name})
+                for name in agent.nodes]
+
+    def _policy(self, options):
+        from opentelemetry.metrics import Observation
+        return [Observation(1, {"policy": self.agent.policy_name})]
+
+    def policy_changed(self, policy):
+        # Start both counters at 0 so Prometheus increase() sees the first migration.
+        for result in ("ok", "failed"):
+            self.migrations.add(0, {"policy": policy, "result": result})
+
+    def migration(self, policy, ok, seconds):
+        self.migrations.add(1, {"policy": policy, "result": "ok" if ok else "failed"})
+        if ok:
+            self.last_duration.set(seconds, {"policy": policy})
+
+    def shutdown(self):
+        if self.provider:
+            self.provider.shutdown()   # flushes the last export
+
+
 def to_float(value):
     """Prometheus returns strings; NaN (e.g. empty histogram) becomes None."""
     number = float(value)
@@ -143,6 +210,7 @@ class MonitorBehaviour(PeriodicBehaviour):
             agent.policy = new_policy
             agent.policy_name = name or "passive"
             agent.policy_signature = signature
+            agent.telemetry.policy_changed(agent.policy_name)
             log_event("policy_changed", policy=name or "passive", params=params)
         except Exception as e:
             # The previous policy stays active.
@@ -307,6 +375,7 @@ class ExecuteBehaviour(OneShotBehaviour):
             print(f"[Execute] ❌ {e!r}")
             ok, seconds = False, None
 
+        agent.telemetry.migration(agent.policy_name, ok, seconds)
         if ok:
             agent.current_node = target
             log_event("migration_done", origin=origin, target=target, seconds=round(seconds, 1))
@@ -399,6 +468,7 @@ class ClusterAgent(spade.agent.Agent):
         self.policy = PassivePolicy(self)
         self.policy_name = "passive"
         self.policy_signature = None
+        self.telemetry = Telemetry(self)
         self.active_metrics = {}
         self.current_metrics_mtime = 0.0
 
@@ -440,6 +510,7 @@ async def main():
         except asyncio.TimeoutError:
             pass
     await agent.stop()
+    agent.telemetry.shutdown()
     log_event("agent_stopped", node=agent.current_node,
               migration_in_flight=agent.migration_in_flight)
     EVENTS["file"].close()
