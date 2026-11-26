@@ -56,7 +56,7 @@ backup:
 snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp001
 	./scripts/snapshot.sh $(RUN)
 
-.PHONY: apps-up apps-down load-run load-stop
+.PHONY: apps-up apps-down load-run load-stop load-profiles
 
 apps-up:       ## Deploy the QoS app and the load-generator script (needs the cluster)
 	@k3d cluster list continuum >/dev/null 2>&1 || { echo "Cluster 'continuum' not found: run 'make cluster-up' first"; exit 1; }
@@ -67,15 +67,14 @@ apps-up:       ## Deploy the QoS app and the load-generator script (needs the cl
 apps-down:     ## Remove the applications (the cluster stays)
 	terraform -chdir=workloads destroy -auto-approve -input=false
 
-load-run:      ## Run the k6 ramp against the QoS app (~2.5 min)
-	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-ramp --ignore-not-found
-	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl apply -f k8s/apps/k6-job.yaml
-	@until [ -n "$$(KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps get pods -l job-name=k6-ramp -o name)" ]; do sleep 1; done
-	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps wait --for=condition=Ready pod -l job-name=k6-ramp --timeout=90s
-	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps logs -f job/k6-ramp
+load-run:      ## k6 load from a profile: make load-run PROFILE=mixed SEED=3 [RUN=exp001] (default: ramp, seed 1)
+	@./scripts/load-run.sh
 
-load-stop:     ## Stop a running load ramp
-	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-ramp --ignore-not-found
+load-stop:     ## Stop a running load
+	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl -n apps delete job k6-load --ignore-not-found
+
+load-profiles: ## List load profiles
+	@for f in loadgen/profiles/*.json; do printf '%-8s %s\n' "$$(basename $$f .json)" "$$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["description"])' $$f)"; done
 
 .PHONY: stack-up stack-down stack-nuke status
 
@@ -120,6 +119,11 @@ cluster-plan:  ## Preview what cluster-up would change (applies nothing)
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
+
+.PHONY: experiment-prepare
+
+experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
+	@./scripts/experiment-prepare.sh
 
 .PHONY: topology
 
