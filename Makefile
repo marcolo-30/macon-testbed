@@ -13,7 +13,7 @@ export TF_VAR_cloud_count := $(CLOUD)
 export TF_VAR_ram_budget_mb := $(RAM_BUDGET_MB)
 export
 
-.PHONY: preflight up down nuke cluster-up cluster-down bootstrap agent backup snapshot
+.PHONY: preflight up down nuke cluster-up cluster-down bootstrap agent agent-up agent-logs agent-stop backup snapshot
 
 preflight:     ## Verify prerequisites
 	./scripts/preflight.sh
@@ -23,10 +23,10 @@ up: preflight  ## Management plane
 	$(MAKE) bootstrap
 
 down:          ## Stop containers, KEEP volumes
-	docker compose down
+	docker compose --profile agent down
 
 nuke:          ## Delete EVERYTHING including volumes (asks for confirmation)
-	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose down -v
+	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose --profile agent down -v
 
 cluster-up: preflight  ## Plane under test (Terraform + k3d)
 	terraform -chdir=infra init -input=false
@@ -39,8 +39,16 @@ cluster-down:  ## Destroy the plane under test
 bootstrap:     ## Create XMPP accounts (idempotent)
 	./scripts/bootstrap.sh
 
-agent:
+agent: agent-up
+
+agent-up:      ## Build and start the MACON agent (management plane + cluster must be up)
 	docker compose --profile agent up -d --build agent
+
+agent-logs:    ## Follow the agent log (Ctrl+C stops the log, not the agent)
+	docker compose logs -f --tail=50 agent
+
+agent-stop:    ## Stop the agent (the rest of the stack keeps running)
+	docker compose --profile agent stop agent
 
 backup:
 	./scripts/backup.sh
@@ -86,7 +94,7 @@ stack-nuke:    ## Delete EVERYTHING, volumes included (asks for confirmation)
 	@read -p "This deletes the cluster AND the volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ]
 	-$(MAKE) load-stop
 	$(MAKE) cluster-down
-	docker compose down -v
+	docker compose --profile agent down -v
 
 status:        ## State of the three layers
 	@echo "--- management plane"
