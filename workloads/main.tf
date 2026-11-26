@@ -5,7 +5,6 @@ locals {
   kubeconfig = abspath("${path.module}/../infra/.generated/kubeconfig-${var.cluster_name}.yaml")
   app_dir    = abspath("${path.module}/../apps/qos-app")
   manifest   = abspath("${path.module}/../k8s/apps/qos-app.yaml")
-  k6_script  = abspath("${path.module}/../loadgen/qos-ramp.js")
 }
 
 # Build the QoS app image and import it into the k3d cluster
@@ -51,23 +50,5 @@ resource "null_resource" "app" {
   }
 }
 
-# Load-generator script (k6) as a ConfigMap. Runs are launched with `make load-run`.
-resource "null_resource" "loadgen" {
-  depends_on = [null_resource.app]
-
-  triggers = {
-    script          = filesha256("${path.module}/../loadgen/qos-ramp.js")
-    app             = null_resource.app.id # recreated whenever the namespace is recreated
-    script_path     = local.k6_script
-    kubeconfig_path = local.kubeconfig
-  }
-
-  provisioner "local-exec" {
-    command = "kubectl --kubeconfig ${local.kubeconfig} -n apps create configmap k6-script --from-file=${local.k6_script} --dry-run=client -o yaml | kubectl --kubeconfig ${local.kubeconfig} apply -f -"
-  }
-
-  provisioner "local-exec" {
-    when    = destroy
-    command = "kubectl --kubeconfig ${self.triggers.kubeconfig_path} -n apps delete configmap/k6-script job/k6-ramp --ignore-not-found || true"
-  }
-}
+# The k6 load is per-run data, not infrastructure: scripts/load-run.sh creates
+# its ConfigMap (loadgen/load.js + the schedule for PROFILE/SEED) on every run.
