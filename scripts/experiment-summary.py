@@ -4,10 +4,11 @@
 Inputs (all in results/<RUN>/): manifest.json, load.json, series.csv,
 events.jsonl, k6-summary.json; weights and SLO from experiments/cost.json.
 
-Per migration:
-  detection_s  first sample with p95 > SLO  -> decision (migration_planned)
-  rollout_s    nodeSelector patch -> app Ready on the target (agent measurement)
-  recovery_s   migration_done -> first sample with p95 <= SLO again
+Per migration (times measured by the agent, except detection and recovery):
+  detection_s  first sample with p95 > SLO -> decision (migration_planned)
+  ready_s      decision -> new pod Ready on the target (the app serves again)
+  old_gone_s   decision -> old pod deleted (it drains its queue first)
+  recovery_s   decision -> first sample with p95 <= SLO again (includes ready_s)
 Server-side p95 comes from a rate window (manifest rate_window, 15 s), so it
 lags reality by up to one window; detection and recovery include that lag
 (same for every policy).
@@ -121,16 +122,18 @@ def main():
             planned = e
         elif e["kind"] in ("migration_done", "migration_failed"):
             ok = e["kind"] == "migration_done"
-            m = {"origin": e.get("origin"), "target": e.get("target"), "ok": ok,
+            back_home = e.get("target") == manifest.get("app", {}).get("start_node")
+            m = {"kind": "return" if back_home else "leave",
+                 "origin": e.get("origin"), "target": e.get("target"), "ok": ok,
                  "decided_utc": planned["t"] if planned else None,
                  "reason": planned.get("reason") if planned else None,
-                 "rollout_s": e.get("seconds")}
-            if planned:
+                 "ready_s": e.get("ready_s"), "old_gone_s": e.get("seconds")}
+            if planned and not back_home:   # a return is not triggered by the SLO
                 crossed = crossing_before(planned["unix"])
                 m["detection_s"] = r(planned["unix"] - crossed) if crossed else None
-            if ok:
-                back = first_after(e["unix"], lambda v: v is None or v <= slo)
-                m["recovery_s"] = r(back - e["unix"]) if back else None
+            if ok and planned and not back_home:
+                back = first_after(planned["unix"], lambda v: v is None or v <= slo)
+                m["recovery_s"] = r(back - planned["unix"]) if back else None
             migrations.append(m)
             planned = None
 
@@ -195,8 +198,8 @@ def main():
     print(f"client: {client['requests']} requests, failed={failed} dropped={dropped}, "
           f"p95={client['p95_ms']} ms p99={client['p99_ms']} ms")
     for m in migrations:
-        print(f"migration {m['origin']} -> {m['target']} ok={m['ok']}: detection={m.get('detection_s')} s "
-              f"rollout={m['rollout_s']} s recovery={m.get('recovery_s')} s")
+        print(f"{m['kind']} {m['origin']} -> {m['target']} ok={m['ok']}: detection={m.get('detection_s')} s "
+              f"ready={m['ready_s']} s old pod gone={m['old_gone_s']} s recovery={m.get('recovery_s')} s")
     print(f"app on: {node_seconds}")
     print(f"J = {j}  ({', '.join(f'{k}={v}' for k, v in weighted.items())})")
 

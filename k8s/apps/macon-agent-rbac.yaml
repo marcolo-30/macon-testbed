@@ -1,0 +1,49 @@
+# Least-privilege identity for the MACON agent (instead of the cluster-admin kubeconfig).
+# What the agent does with it:
+#   list nodes                    -> inventory from the continuum/* labels
+#   list pods in apps             -> where the app runs, rollout progress
+#   get/patch deployment qos-app  -> migrate (nodeSelector continuum/name)
+# workloads/main.tf applies this and writes workloads/.generated/kubeconfig-macon-agent.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: macon-agent, namespace: apps }
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: macon-agent-token
+  namespace: apps
+  annotations: { kubernetes.io/service-account.name: macon-agent }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: macon-agent, namespace: apps }
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [qos-app]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: macon-agent, namespace: apps }
+subjects: [{ kind: ServiceAccount, name: macon-agent, namespace: apps }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: macon-agent }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: macon-agent-nodes }
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: macon-agent-nodes }
+subjects: [{ kind: ServiceAccount, name: macon-agent, namespace: apps }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: macon-agent-nodes }

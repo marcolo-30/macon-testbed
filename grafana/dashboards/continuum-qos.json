@@ -6,7 +6,7 @@
     "macon"
   ],
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
@@ -43,7 +43,113 @@
           "unit": "ms",
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 cloud-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#008a17"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-1 / edge-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#257de0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-1 / edge-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f47230"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ee7fac"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-2 / edge-3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00b894"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 fog-2 / edge-4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f2a600"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -65,7 +171,70 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000",
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\")",
+          "legendFormat": "p95 cloud-1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\")",
+          "legendFormat": "p95 fog-1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\")",
+          "legendFormat": "p95 fog-1 / edge-1"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\")",
+          "legendFormat": "p95 fog-1 / edge-2"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\")",
+          "legendFormat": "p95 fog-2"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\")",
+          "legendFormat": "p95 fog-2 / edge-3"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\")",
+          "legendFormat": "p95 fog-2 / edge-4"
+        },
+        {
+          "refId": "Z",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(histogram_quantile(0.95, sum by (le, continuum_node) (rate(app_request_duration_seconds_bucket{continuum_node!=\"\"}[15s]))) * 1000) unless on (continuum_node) (label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\"))",
           "legendFormat": "p95 {{continuum_node}}"
         }
       ]
@@ -89,7 +258,113 @@
           "unit": "ms",
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean cloud-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#008a17"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-1 / edge-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#257de0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-1 / edge-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f47230"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ee7fac"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-2 / edge-3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00b894"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean fog-2 / edge-4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f2a600"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -111,7 +386,70 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000",
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\")",
+          "legendFormat": "mean cloud-1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\")",
+          "legendFormat": "mean fog-1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\")",
+          "legendFormat": "mean fog-1 / edge-1"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\")",
+          "legendFormat": "mean fog-1 / edge-2"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\")",
+          "legendFormat": "mean fog-2"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\")",
+          "legendFormat": "mean fog-2 / edge-3"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\")",
+          "legendFormat": "mean fog-2 / edge-4"
+        },
+        {
+          "refId": "Z",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_request_duration_seconds_sum{continuum_node!=\"\"}[15s])) / sum by (continuum_node) (rate(app_request_duration_seconds_count{continuum_node!=\"\"}[15s])) * 1000) unless on (continuum_node) (label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\"))",
           "legendFormat": "mean {{continuum_node}}"
         }
       ]
@@ -135,7 +473,113 @@
           "unit": "reqps",
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cloud-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#008a17"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1 / edge-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#257de0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1 / edge-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f47230"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ee7fac"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2 / edge-3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00b894"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2 / edge-4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f2a600"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -157,7 +601,70 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))",
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\")",
+          "legendFormat": "cloud-1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\")",
+          "legendFormat": "fog-1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-1"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-2"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\")",
+          "legendFormat": "fog-2"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-3"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-4"
+        },
+        {
+          "refId": "Z",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(sum by (continuum_node) (rate(app_requests_total{continuum_node!=\"\"}[15s]))) unless on (continuum_node) (label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\"))",
           "legendFormat": "{{continuum_node}}"
         }
       ]
@@ -181,7 +688,113 @@
           "unit": "short",
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cloud-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#008a17"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6a4ce2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1 / edge-1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#257de0"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-1 / edge-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f47230"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#ee7fac"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2 / edge-3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00b894"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fog-2 / edge-4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#f2a600"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -203,7 +816,70 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}",
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\")",
+          "legendFormat": "cloud-1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\")",
+          "legendFormat": "fog-1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-1"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-2"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\")",
+          "legendFormat": "fog-2"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-3"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-4"
+        },
+        {
+          "refId": "Z",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(k8s_node_cpu_utilization_ratio{continuum_node!=\"\"}) unless on (continuum_node) (label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\"))",
           "legendFormat": "{{continuum_node}}"
         }
       ]
@@ -414,7 +1090,70 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max by (continuum_node) (macon_app_placement)",
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\")",
+          "legendFormat": "cloud-1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\")",
+          "legendFormat": "fog-1"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-1"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\")",
+          "legendFormat": "fog-1 / edge-2"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\")",
+          "legendFormat": "fog-2"
+        },
+        {
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-3"
+        },
+        {
+          "refId": "G",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) and on (continuum_node) label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\")",
+          "legendFormat": "fog-2 / edge-4"
+        },
+        {
+          "refId": "Z",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "(max by (continuum_node) (macon_app_placement)) unless on (continuum_node) (label_replace(vector(1), \"continuum_node\", \"cloud-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-1\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"fog-2\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-3\", \"\", \"\") or label_replace(vector(1), \"continuum_node\", \"edge-4\", \"\", \"\"))",
           "legendFormat": "{{continuum_node}}"
         }
       ]

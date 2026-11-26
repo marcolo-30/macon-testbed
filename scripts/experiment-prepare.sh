@@ -29,6 +29,7 @@ step "checks"
 [ -f "$KUBECONFIG" ] || fail "no kubeconfig: run 'make cluster-up'"
 kubectl get nodes >/dev/null 2>&1 || fail "cluster not reachable: run 'make cluster-up'"
 kubectl -n "$NS" get deploy "$DEPLOY" >/dev/null 2>&1 || fail "deployment $NS/$DEPLOY not found: run 'make apps-up'"
+[ -f workloads/.generated/kubeconfig-macon-agent.yaml ] || fail "no agent kubeconfig: run 'make apps-up'"
 [ -n "$(kubectl get nodes -l "continuum/name=$APP_NODE" -o name)" ] || fail "no node with continuum/name=$APP_NODE"
 curl -sf localhost:9090/-/ready >/dev/null || fail "Prometheus not ready: run 'make up'"
 if [ "$POLICY" = "passive" ]; then

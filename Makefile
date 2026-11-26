@@ -52,7 +52,8 @@ bootstrap:     ## Create XMPP accounts (idempotent)
 ##@ MACON agent
 agent: agent-up
 
-agent-up:      ## Build and start the MACON agent (management plane + cluster must be up)
+agent-up:      ## Build and start the MACON agent (needs make apps-up: it writes the agent kubeconfig)
+	@[ -f workloads/.generated/kubeconfig-macon-agent.yaml ] || { echo "No agent kubeconfig: run 'make apps-up'"; exit 1; }
 	docker compose --profile agent up -d --build agent
 
 agent-logs:    ## Follow the agent log (Ctrl+C stops the log, not the agent)

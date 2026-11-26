@@ -20,7 +20,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.ticker import FixedLocator, NullLocator  # noqa: E402
+from matplotlib.ticker import FixedLocator, MultipleLocator, NullLocator  # noqa: E402
 
 TEXT, TEXT_2, GRID = "#191919", "#666666", "#e6e6e6"
 # Fixed color per logical node (categorical slots of the reference palette, in order):
@@ -111,7 +111,8 @@ def main():
         sx = sorted(served)
         ax_load.plot(sx, [served[t] for t in sx], color=TEXT, lw=2, label=f"served (app, {manifest.get('rate_window', '30s')} rate)")
     style(ax_load, "req/s")
-    ax_load.legend(loc="upper left", frameon=False, fontsize=8)
+    # above the panel: the migration labels use the top of the plot area
+    ax_load.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, frameon=False, fontsize=8)
     ax_load.set_ylim(bottom=0)
 
     # 2. QoS (p95, log scale)
@@ -124,7 +125,11 @@ def main():
     ax_qos.yaxis.set_major_locator(FixedLocator(ticks))
     ax_qos.yaxis.set_minor_locator(NullLocator())
     ax_qos.set_yticklabels([f"{t:,}" for t in ticks])
-    ax_qos.set_ylim(30, 15000)
+    top = max([v for _, v in p95] + [10000]) * 1.6
+    ticks = [t for t in [30, 100, 300, 1000, 3000, 10000, 30000, 100000] if t <= top]
+    ax_qos.yaxis.set_major_locator(FixedLocator(ticks))
+    ax_qos.set_yticklabels([f"{t:,}" for t in ticks])
+    ax_qos.set_ylim(30, top)
     if slo:
         ax_qos.axhline(slo, color=TEXT_2, lw=1, ls=(0, (1, 2)))
         ax_qos.annotate(f"SLO {slo:.0f} ms", (x_start, slo), xytext=(2, 3), textcoords="offset points",
@@ -149,6 +154,7 @@ def main():
 
     # 4. CPU of the hosting nodes, with their limits
     nodes_meta = manifest.get("nodes", {})
+    limits = {}
     for node in hosts:
         s = series.get("node_cpu_cores", {}).get(node)
         color = NODE_COLOR.get(node, TEXT_2)
@@ -158,19 +164,23 @@ def main():
         limit = nodes_meta.get(node, {}).get("cpu_limit_cores")
         if limit:
             ax_cpu.axhline(limit, color=color, lw=1, ls=(0, (1, 2)))
-            ax_cpu.annotate(f"{node} limit {limit:g}", (x_start, limit), xytext=(2, 3),
-                            textcoords="offset points", fontsize=8, color=TEXT_2)
+            limits.setdefault(limit, []).append(node)
+    for limit, names in limits.items():   # one label per value (siblings share it)
+        ax_cpu.annotate(f"{', '.join(names)} limit {limit:g}", (x_start, limit), xytext=(2, 3),
+                        textcoords="offset points", fontsize=8, color=TEXT_2)
     style(ax_cpu, "CPU (cores)")
     ax_cpu.legend(loc="upper right", frameon=False, fontsize=8, ncol=len(hosts))
     ax_cpu.set_ylim(bottom=0)
     ax_cpu.set_xlabel("time from load start (s)")
     ax_cpu.set_xlim(x_start, x_end)
+    ax_cpu.xaxis.set_major_locator(MultipleLocator(60))   # one tick per minute
 
     # Migrations across all panels
-    for t, e in migrations:
+    for i, (t, e) in enumerate(migrations):
         for ax in axes:
             ax.axvline(t, color=TEXT_2, lw=1, ls=(0, (3, 2)), zorder=0.5)
-        ax_load.annotate(f"migration {e.get('origin')} → {e.get('target')}", (t, 1.0),
+        # short label, alternating height so neighbours do not overlap
+        ax_load.annotate(f"→ {e.get('target')}", (t, 1.0 if i % 2 == 0 else 0.86),
                          xycoords=("data", "axes fraction"), xytext=(3, -2),
                          textcoords="offset points", va="top", fontsize=8, color=TEXT_2)
 
@@ -178,7 +188,7 @@ def main():
     load = manifest.get("load", {})
     fig.suptitle(f"{run_id}: policy {pol.get('name')}, load {load.get('profile')} (seed {load.get('seed')})",
                  x=0.07, ha="left", fontsize=10, color=TEXT)
-    fig.subplots_adjust(left=0.11, right=0.88, top=0.94, bottom=0.07)
+    fig.subplots_adjust(left=0.11, right=0.88, top=0.92, bottom=0.07)
     for ext in ("png", "pdf"):
         fig.savefig(os.path.join(run_dir, f"qos.{ext}"), dpi=200)
     print(f"--- results/{run_id}/qos.png and qos.pdf")

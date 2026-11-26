@@ -77,16 +77,16 @@ services:
       OTLP_ENDPOINT: http://otel-collector:4317
       RESULTS_DIR: /results
       RUN_ID: ${RUN_ID:-}                  # events -> results/<RUN_ID>/events.jsonl (default agent-<UTC time>)
-      # The whole directory is mounted: make cluster-up rewrites the file, and a
-      # single-file bind mount would keep pointing to the old one.
-      KUBECONFIG: /kube/kubeconfig-continuum.yaml
-      # The generated kubeconfig points to 0.0.0.0:<port> (host only).
-      KUBE_SERVER: https://k3d-continuum-serverlb:6443
+      # Least-privilege ServiceAccount kubeconfig written by `make apps-up`
+      # (k8s/apps/macon-agent-rbac.yaml). The whole directory is mounted: the file
+      # is rewritten when the cluster is recreated, and a single-file bind mount
+      # would keep pointing to the old one. Its server is k3d-continuum-serverlb.
+      KUBECONFIG: /kube/kubeconfig-macon-agent.yaml
       AGENT_CONFIG_DIR: /config
     volumes:
       - ./results:/results
       - agent-data:/data
-      - ./infra/.generated:/kube:ro
+      - ./workloads/.generated:/kube:ro
       - ./agent:/config:ro                 # policy.conf, metrics.conf, policies/ (hot reload)
     depends_on:
       ejabberd:
