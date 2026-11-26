@@ -1,0 +1,17 @@
+{
+  "description": "Cost J of one run, in 'seconds of SLO violation' equivalents. J = sum(weight * term). Change the weights here; every summary.json records the ones it used.",
+  "slo_p95_ms": 300,
+  "tier_cost_per_s": {"edge": 1.0, "fog": 2.0, "cloud": 4.0},
+  "weights": {
+    "slo_violation_s": 1.0,
+    "lost_requests": 0.1,
+    "migrations": 10.0,
+    "resource": 0.01
+  },
+  "terms": {
+    "slo_violation_s": "seconds in the window with app-level p95 above slo_p95_ms (server side)",
+    "lost_requests": "k6 failed + dropped requests (client side)",
+    "migrations": "migrations executed (ok + failed)",
+    "resource": "sum over time of the tier cost of the node hosting the app (cost units * s)"
+  }
+}

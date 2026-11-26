@@ -141,7 +141,7 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
-.PHONY: experiment-prepare experiment-collect
+.PHONY: experiment-prepare experiment-collect experiment-summary
 
 ##@ Experiments
 experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
@@ -149,3 +149,6 @@ experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experimen
 
 experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window: make experiment-collect RUN=exp001 [POST_S=60]
 	@./scripts/experiment-collect.py
+
+experiment-summary:  ## Stage 4: derived metrics and cost J -> summary.json: make experiment-summary RUN=exp001
+	@./scripts/experiment-summary.py

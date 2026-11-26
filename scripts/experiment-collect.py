@@ -26,6 +26,10 @@ STEP_S = 5   # = Prometheus scrape interval
 
 # name -> (PromQL, labels kept as columns). Same definitions the agent uses.
 QUERIES = {
+    # App-level p95 (all nodes together): the per-node series of the origin keeps
+    # its old slow requests for 30 s after a migration.
+    "app_p95_ms_all": ("histogram_quantile(0.95, sum by (le) "
+                       "(rate(app_request_duration_seconds_bucket[30s]))) * 1000", []),
     "app_p95_ms": ("histogram_quantile(0.95, sum by (le, continuum_node) "
                    "(rate(app_request_duration_seconds_bucket[30s]))) * 1000", ["continuum_node"]),
     "app_p50_ms": ("histogram_quantile(0.50, sum by (le, continuum_node) "
