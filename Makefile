@@ -142,7 +142,7 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
-.PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot
+.PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot compare
 
 ##@ Experiments
 experiment:    ## Full runs: make experiment RUN=cmp POLICY=threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
@@ -163,3 +163,7 @@ experiment-summary:  ## Stage 4: derived metrics and cost J -> summary.json: mak
 plot:          ## QoS-over-time figure of a run -> results/<RUN>/qos.png + qos.pdf: make plot RUN=exp001
 	@docker build -q -t macon-plot tools/plot >/dev/null
 	@docker run --rm --user $$(id -u):$$(id -g) -e RUN=$(RUN) -v $(CURDIR):/work macon-plot python scripts/plot-run.py
+
+compare:       ## Paired comparison of two experiments (same seeds) -> results/compare-<A>-vs-<B>/: make compare A=c2-passive B=c2-thr-parent
+	@docker build -q -t macon-plot tools/plot >/dev/null
+	@docker run --rm --user $$(id -u):$$(id -g) -e A=$(A) -e B=$(B) -e SEED=$(SEED) -v $(CURDIR):/work macon-plot python scripts/compare-runs.py
