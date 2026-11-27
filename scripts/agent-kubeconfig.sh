@@ -33,6 +33,7 @@ cfg = {
                                                      "namespace": "apps"}}],
 }
 json.dump(cfg, sys.stdout, indent=1)   # JSON is valid YAML for kubeconfig loaders
+print()
 ' > "$OUT.tmp"
 [ -s "$OUT.tmp" ] || { rm -f "$OUT.tmp"; echo "ABORTED: empty agent kubeconfig" >&2; exit 1; }
 mv "$OUT.tmp" "$OUT"

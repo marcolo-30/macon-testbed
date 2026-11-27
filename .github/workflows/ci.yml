@@ -16,4 +16,6 @@ jobs:
           docker run --rm --entrypoint promtool -v "$PWD/prometheus:/p:ro" \
             prom/prometheus:v3.0.1 check config /p/prometheus.yml
       - name: yamllint
-        run: pip install yamllint && yamllint -d "{extends: relaxed, rules: {line-length: disable}}" .
+        run: |
+          pip install yamllint
+          yamllint -d "{extends: relaxed, rules: {line-length: disable}}" .
