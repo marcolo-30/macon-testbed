@@ -3,11 +3,11 @@
 Reproducible testbed for MACON experiments, split into two planes:
 
 - **Management plane** (docker compose): ejabberd (XMPP) + OpenTelemetry Collector + Prometheus + Grafana + your SPADE agent.
-- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with `edge-1`, `fog-1` and `cloud-1` nodes. Each node has its own CPU/memory limits and network latency, and runs an OpenTelemetry agent that ships metrics to the collector.
+- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and network latency, and runs an OpenTelemetry agent that ships metrics to the collector.
 
 ```
 ┌─ MANAGEMENT PLANE (docker compose) ─────┐        ┌─ PLANE UNDER TEST (k3d + Terraform) ───┐
-│ SPADE agent ←→ XMPP (ejabberd)          │        │ edge-1 edge-2   edge-3 edge-4          │
+│ MACON agent (SPADE) ←→ XMPP (ejabberd)  │        │ edge-1 edge-2   edge-3 edge-4          │
 │ OTel Collector → Prometheus → Grafana   │ ◄───── │     fog-1           fog-2              │
 │ ./results (experiment output)           │  OTLP  │            cloud-1                     │
 │                                         │ ─────► │ OTel agent + netprobe on every node    │
@@ -17,7 +17,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 
 ## Project status
 
-**Current version:** `v0.3.1` (2026-11-26)
+**Current version:** `v0.4.0` (2026-11-26)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -25,8 +25,11 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.2.0` | Per-link network latency, connected planes, node metrics in Grafana, logical node names | Done |
 | `v0.3.0` | QoS application, k6 load generator, inter-node latency probe, pinned versions | Done |
 | `v0.3.1` | Configurable hierarchical topology (fog groups, edges per fog), one-command `stack-up`/`stack-down`/`status`, `make verify` | Done |
-| `v0.4.0` | Adapted MACON agent + migration actuator | Planned |
-| `v1.0.0` | First complete, reproducible experiment (paper release) | Planned |
+| `v0.4.0` | MACON agent (MAPE-K, hot-swappable policies, migration by nodeSelector), reproducible experiments (`make experiment`, load profiles with seeds, cost J, figures, paired comparison) | Done |
+| `v0.5.0` | IoT/smart-city microservice application (inspired by µBench); move components, general target selection | Planned |
+| `v0.6.0` | Predictive (ML) policy compared with passive and threshold | Planned |
+| `v0.7.0` | Multi-agent coordination over XMPP | Planned |
+| `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 **Everyday commands**
 
@@ -37,7 +40,11 @@ Reproducible testbed for MACON experiments, split into two planes:
 | Show the state of every layer | `make status` |
 | Stop everything, keep the data (volumes) | `make stack-down` |
 | Delete everything, volumes included (asks for confirmation) | `make stack-nuke` |
-| Run one k6 load ramp (about 2.5 min) | `make load-run` |
+| Run one k6 load from a profile and seed | `make load-run PROFILE=onoff SEED=3` |
+| Start / follow / stop the MACON agent | `make agent-up` / `make agent-logs` / `make agent-stop` |
+| Run an experiment (policy x profile x seeds) | `make experiment RUN=... POLICY=... PROFILE=... SEEDS="1 2 3"` |
+| Compare two experiments run with the same seeds | `make compare A=... B=...` |
+| List every target | `make` |
 | Preview the nodes and links a topology would create | `make topology` |
 | Preview what `cluster-up` would change | `make cluster-plan` |
 
@@ -72,13 +79,15 @@ Design round-trip time between nodes (emulated with `tc netem`, plus jitter and 
 
 Node profiles (CPU quota and memory ceiling, enforced with cgroups): edge 1 CPU / 1 GB, fog 2 CPUs / 2 GB, cloud 4 CPUs / 4 GB. The ceilings are limits, not reservations: with 7 workers the whole stack uses about 3.5 GiB at rest.
 
-**What works in v0.3.1**
+**What works in v0.4.0**
 
 - Plane under test with configurable edge, fog and cloud nodes: CPU/memory limits, per-link latency, jitter and loss.
 - Synthetic QoS application: each request consumes a configurable amount of CPU time, so request latency degrades when the node is saturated.
-- k6 load ramp that drives `edge-1` past its CPU quota.
+- k6 load profiles (ramp, on/off, mixed) generated from a seed: the same seed gives the same load for every policy.
+- MACON agent (SPADE, MAPE-K loop) that migrates the application between nodes; policies are hot-swappable (`passive`, `threshold`), with a least-privilege ServiceAccount. See [`agent/README.md`](agent/README.md).
+- `make experiment`: every run starts from the same state, records a manifest (git SHA, config, versions, node limits), the time series, the agent events, a summary with the cost J, and a figure.
 - Inter-node latency probe (TCP connect time between nodes, about one round trip).
-- Grafana dashboards as code: `Continuum / Nodes`, `Continuum / QoS app`, `Continuum / Network`.
+- Grafana dashboards as code: `Continuum / Nodes`, `Continuum / QoS app` (with the agent's placement, policy and migrations), `Continuum / Network`.
 - `make verify`: checks the three layers (35 checks for the 7-node topology) and compares the measured median latency of every link with its design value.
 - Reproducible versions: images pinned by digest, exact Python dependencies.
 
@@ -94,7 +103,7 @@ Nodes are identified by labels, not by container names.
 | `continuum/type` | `continuum_type` | Emulated or real | `sim`, `real` |
 | `continuum/parent` | (not exported) | Fog node an edge node hangs from | `fog-1` |
 
-**Tested with:** Terraform v1.17.2, k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0.
+**Tested with:** Terraform v1.17.2, k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0, SPADE 4.1.4.
 
 **Known limitations**
 
@@ -104,8 +113,9 @@ Nodes are identified by labels, not by container names.
 - Application QoS is measured on the server side and does not include network latency.
 - The latency probe measures TCP connect time: the median is the link latency; lost packets only show up in the tail (p99) and in the failure counter.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
-- The QoS application is pinned to `edge-1`; moving it is the job of the MACON agent (v0.4.0).
-- The agent image (`agent/Dockerfile`) is not pinned yet; it will be when the MACON agent code is adapted.
+- One application with one replica: the whole application moves, and a migration recreates the pod (no live migration).
+- The agent's target rules are simple (`sibling`, `parent` or a fixed node); a general selection by hierarchy, link latency and free CPU is planned.
+- One load generator (k6 on the control plane).
 
 ## 1. Prerequisites
 
@@ -160,9 +170,10 @@ make preflight
 cp .env.example .env     # edit: change every "change-me" secret
 make up                  # ejabberd, otel-collector, prometheus, grafana + XMPP accounts
 make cluster-up          # Terraform: k3d cluster (edge/fog/cloud), limits, latency, OTel agents
-make apps-up            # QoS app + load-generator script (needs the cluster)
+make apps-up            # QoS app + agent ServiceAccount and kubeconfig (needs the cluster)
+make verify             # end-to-end checks (35 for 7 nodes)
 make load-run           # one k6 load ramp, streams the log (~2.5 min)
-make agent               # once your code is in ./agent (see section 4)
+make agent-up           # MACON agent (section 4)
 ```
 
 | Service | URL |
@@ -190,18 +201,59 @@ make snapshot RUN=exp001   # Prometheus snapshot + git SHA into results/exp001
 make backup                # tar.gz of all volumes into ./backups/
 ```
 
-## 4. Adding your SPADE agent
+## 4. MACON agent and experiments
 
-1. Copy your code into `agent/` and adjust `agent/Dockerfile` and `agent/requirements.txt`.
-2. The agent receives these environment variables: `XMPP_SERVER`, `XMPP_DOMAIN`, `OTLP_ENDPOINT`, `RESULTS_DIR`, `KUBECONFIG`.
-3. Create its XMPP account by listing it in `XMPP_AGENTS` in `.env` (format `user:password`, space-separated), then run `make bootstrap`.
-4. Export a kubeconfig the container can use. Inside Docker the API server address from k3d may not be reachable as-is, so test it:
-   ```bash
-   k3d kubeconfig get macon > k8s/kubeconfig
-   ```
-5. `make agent`
+The agent lives in `agent/` and is documented in [`agent/README.md`](agent/README.md) (MAPE-K loop, how to write a policy, events, environment). Its XMPP account is `XMPP_AGENTS` in `.env`; its Kubernetes access is the `macon-agent` ServiceAccount created by `make apps-up`.
 
-For SPADE in this testbed use `await agent.start(auto_register=True)` and `verify_security=False`, because ejabberd runs without TLS.
+### Running an experiment
+
+```bash
+make experiment RUN=c2-thr-parent POLICY=threshold PARAMS='{"target": "parent"}' \
+                PROFILE=onoff-long SEEDS="1 2 3 4 5" ALIGN_MIN=15
+```
+
+Every run, with id `<RUN>-s<seed>-r<k>`, goes through five stages and writes into `results/<run-id>/`:
+
+| Stage | What it does | Output |
+|---|---|---|
+| prepare | Stops load and agent, starts a fresh app pod on `APP_NODE` (default `edge-1`), waits until the app and every node are idle, writes `agent/policy.conf`, starts the agent with `RUN_ID` | `manifest.json` (git SHA, policy, baseline) |
+| load | k6 Job with the schedule of `PROFILE` + seed | `load-schedule.json`, `k6.log`, `k6-summary.json`, `load.json` |
+| collect | Prometheus series of the run window, node limits, versions | `series.csv`, `manifest.json` completed |
+| summary | QoS, migrations (detection, ready and recovery times), cost J | `summary.json` |
+| plot | Load, p95, placement and CPU over time | `qos.png`, `qos.pdf` |
+
+The agent also writes `events.jsonl`. `make experiment` refuses to run with uncommitted changes (`ALLOW_DIRTY=1` for tests), so each result can be traced to a commit. Runs paired by seed see exactly the same load. `ALIGN_MIN=15` starts each load at the next quarter hour, so runs are easy to find in Grafana.
+
+Load profiles (`make load-profiles`):
+
+| Profile | Load |
+|---|---|
+| `ramp` | 5 -> 12 -> 25 -> 5 req/s in 2.5 min, the same for every seed |
+| `onoff` | square wave between light and saturating load |
+| `onoff-long` | `onoff` with 5 bursts (9-12 min) |
+| `mixed` | baseline, spike, plateau, sine and random walk |
+
+Cost of a run (`experiments/cost.json`, in seconds-of-violation equivalents):
+
+J = 1.0 x SLO violation (s, server p95 > 300 ms) + 0.1 x lost requests + 10 x migrations + 0.01 x resource (tier cost x s: edge 1, fog 2, cloud 4)
+
+```bash
+make experiments-table                            # every run -> results/summary.csv, mean ± sd per policy
+make compare A=c2-passive B=c2-thr-parent         # paired figure + exact Wilcoxon test
+```
+
+### Example result
+
+Passive (never migrates) against `threshold` with target `parent` (edge-1 -> fog-1 and back), profile `onoff-long`, seeds 1-5, paired:
+
+| | Passive | Threshold (parent) |
+|---|---|---|
+| Cost J | 557 ± 67 | **328 ± 49** |
+| SLO violation (s) | 452 ± 32 | **218 ± 34** |
+| Lost requests | 979 ± 352 | **439 ± 169** |
+| Migrations | 0 | 5.6 ± 0.9 |
+
+Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a predictive policy (v0.6.0).
 
 ## 5. Troubleshooting
 
