@@ -55,21 +55,22 @@ variable "tier_profiles" {
 }
 
 variable "link_profiles" {
-  description = "Network profile between two nodes, by relation. Keys: edge-fog-same (edge and its own fog), edge-fog-other, edge-edge-same (siblings under one fog), edge-edge-other, fog-fog, cloud-fog, cloud-edge, cloud-cloud. rtt_ms is split in half between the two ends (egress delay on each side). Values are design assumptions, not measurements."
+  description = "Network profile between two nodes, by relation. Keys: edge-fog-same (edge and its own fog), edge-fog-other, edge-edge-same (siblings under one fog), edge-edge-other, fog-fog, cloud-fog, cloud-edge, cloud-cloud. rtt_ms is split in half between the two ends (egress delay on each side). rate_mbit limits the bandwidth of the link in each direction (0 = no limit). Values are design assumptions, not measurements."
   type = map(object({
     rtt_ms    = number
     jitter_ms = number
     loss_pct  = number
+    rate_mbit = optional(number, 0)
   }))
   default = {
-    "edge-fog-same"   = { rtt_ms = 10, jitter_ms = 1, loss_pct = 0.5 }
-    "edge-fog-other"  = { rtt_ms = 30, jitter_ms = 3, loss_pct = 0.6 }
-    "edge-edge-same"  = { rtt_ms = 20, jitter_ms = 2, loss_pct = 0.5 }
-    "edge-edge-other" = { rtt_ms = 40, jitter_ms = 4, loss_pct = 0.7 }
-    "fog-fog"         = { rtt_ms = 20, jitter_ms = 2, loss_pct = 0.1 }
-    "cloud-fog"       = { rtt_ms = 40, jitter_ms = 2, loss_pct = 0.05 }
-    "cloud-edge"      = { rtt_ms = 50, jitter_ms = 5, loss_pct = 0.5 }
-    "cloud-cloud"     = { rtt_ms = 2, jitter_ms = 0.2, loss_pct = 0 }
+    "edge-fog-same"   = { rtt_ms = 10, jitter_ms = 1, loss_pct = 0.5, rate_mbit = 100 }
+    "edge-fog-other"  = { rtt_ms = 30, jitter_ms = 3, loss_pct = 0.6, rate_mbit = 50 }
+    "edge-edge-same"  = { rtt_ms = 20, jitter_ms = 2, loss_pct = 0.5, rate_mbit = 100 }
+    "edge-edge-other" = { rtt_ms = 40, jitter_ms = 4, loss_pct = 0.7, rate_mbit = 50 }
+    "fog-fog"         = { rtt_ms = 20, jitter_ms = 2, loss_pct = 0.1, rate_mbit = 100 }
+    "cloud-fog"       = { rtt_ms = 40, jitter_ms = 2, loss_pct = 0.05, rate_mbit = 50 }
+    "cloud-edge"      = { rtt_ms = 50, jitter_ms = 5, loss_pct = 0.5, rate_mbit = 20 }
+    "cloud-cloud"     = { rtt_ms = 2, jitter_ms = 0.2, loss_pct = 0, rate_mbit = 1000 }
   }
 }
 
@@ -101,6 +102,7 @@ variable "links" {
     rtt_ms    = number
     jitter_ms = number
     loss_pct  = number
+    rate_mbit = optional(number, 0)
   }))
   default = null
 }

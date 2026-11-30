@@ -2,9 +2,11 @@
 # Apply per-destination network impairments (netem) on a k3d node container.
 #
 # Usage:
-#   DOCKER_NETWORK=<network> netem-apply.sh <node> <peer>:<delay_ms>:<jitter_ms>:<loss_pct> ...
+#   DOCKER_NETWORK=<network> netem-apply.sh <node> <peer>:<delay_ms>:<jitter_ms>:<loss_pct>[:<rate_mbit>] ...
 #
 # Traffic to each listed peer gets its own netem; all other traffic is untouched.
+# rate_mbit > 0 limits the egress bandwidth to that peer (both ends do it, so the
+# link is limited in each direction); 0 or absent = no limit.
 # Rules are lost if the node container restarts.
 set -euo pipefail
 
@@ -28,10 +30,14 @@ tcx qdisc add dev eth0 root handle 1: prio bands "${bands}" priomap ${prio_map}
 i=0
 for spec in "$@"; do
   i=$(( i + 1 ))
-  IFS=: read -r peer delay jitter loss <<< "${spec}"
+  IFS=: read -r peer delay jitter loss rate <<< "${spec}"
   ip="$(peer_ip "${peer}")"
+  # With a rate, netem queues the excess: a longer queue (packets) so a burst
+  # (a study, a state checkpoint) is delayed rather than tail-dropped.
+  rate_args=()
+  if [ -n "${rate:-}" ] && [ "${rate}" != 0 ]; then rate_args=(rate "${rate}mbit" limit 10000); fi
   tcx qdisc add dev eth0 parent "1:${i}" handle "$(( i * 10 )):" \
-    netem delay "${delay}ms" "${jitter}ms" loss "${loss}%"
+    netem delay "${delay}ms" "${jitter}ms" loss "${loss}%" "${rate_args[@]}"
   tcx filter add dev eth0 protocol ip parent 1: prio 1 u32 match ip dst "${ip}/32" flowid "1:${i}"
 done
 

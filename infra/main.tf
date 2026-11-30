@@ -128,11 +128,11 @@ locals {
   # logical node name -> k3d node container name (workers[i] is agent-i)
   node_container = { for i, w in local.workers : w.name => "k3d-${var.cluster_name}-agent-${i}" }
 
-  # node container -> list of "peer:delay_ms:jitter_ms:loss_pct" specs
+  # node container -> list of "peer:delay_ms:jitter_ms:loss_pct:rate_mbit" specs
   netem_specs = {
     for name, node in local.node_container : node => [
       for l in local.links :
-      "${local.node_container[l.a == name ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}"
+      "${local.node_container[l.a == name ? l.b : l.a]}:${l.rtt_ms / 2}:${l.jitter_ms}:${l.loss_pct}:${l.rate_mbit}"
       if l.a == name || l.b == name
     ]
   }
@@ -293,6 +293,6 @@ output "topology" {
   description = "Generated nodes and links."
   value = {
     workers = [for w in local.workers : "${w.name} (${w.tier}${w.parent != "" ? ", parent ${w.parent}" : ""})"]
-    links   = [for l in local.links : "${l.a} <-> ${l.b}: ${l.rtt_ms} ms"]
+    links   = [for l in local.links : "${l.a} <-> ${l.b}: ${l.rtt_ms} ms${l.rate_mbit > 0 ? ", ${l.rate_mbit} Mbit/s" : ""}"]
   }
 }
