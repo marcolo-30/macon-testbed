@@ -1,0 +1,52 @@
+# Least-privilege identity for the MACON agent of site a (MAS experiment, namespace hosp-a).
+# What the agent does with it:
+#   list nodes                         -> inventory from the continuum/* labels
+#   list pods in hosp-a                -> where each component runs, rollout progress
+#   get/patch deployment onco-analysis -> migrate (nodeSelector continuum/name)
+# The namespace is NOT created here (the site deployment owns it), so deleting
+# this file never deletes the application. Applied by scripts/mas-agents.sh, which
+# writes workloads/.generated/kubeconfig-macon-agent-a.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: macon-agent, namespace: hosp-a }
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: macon-agent-token
+  namespace: hosp-a
+  annotations: { kubernetes.io/service-account.name: macon-agent }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: macon-agent, namespace: hosp-a }
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [onco-analysis]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: macon-agent, namespace: hosp-a }
+subjects: [{ kind: ServiceAccount, name: macon-agent, namespace: hosp-a }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: macon-agent }
+---
+# One ClusterRole per site, so removing one site leaves the other agent working.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: macon-agent-hosp-a-nodes }
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: macon-agent-hosp-a-nodes }
+subjects: [{ kind: ServiceAccount, name: macon-agent, namespace: hosp-a }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: macon-agent-hosp-a-nodes }

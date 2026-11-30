@@ -73,7 +73,8 @@ class Telemetry:
             reader = PeriodicExportingMetricReader(
                 OTLPMetricExporter(endpoint=endpoint, insecure=True),
                 export_interval_millis=int(float(os.environ.get("METRICS_EXPORT_S", "5")) * 1000))
-            resource = Resource.create({"service.name": "macon-agent",
+            # OTEL_SERVICE_NAME tells apart several agents in one run (MAS).
+            resource = Resource.create({"service.name": os.environ.get("OTEL_SERVICE_NAME") or "macon-agent",
                                         "run_id": EVENTS["run_id"] or ""})
             self.provider = MeterProvider(resource=resource, metric_readers=[reader])
             meter = self.provider.get_meter("macon-agent")
@@ -515,7 +516,7 @@ class ClusterAgent(spade.agent.Agent):
         # Hot-reloaded files. In the container the host's agent/ dir is mounted here.
         config_dir = env("AGENT_CONFIG_DIR", HERE)
         self.policies_dir = os.path.join(config_dir, "policies")
-        self.policy_conf_path = os.path.join(config_dir, "policy.conf")
+        self.policy_conf_path = os.path.join(config_dir, env("POLICY_CONF") or "policy.conf")
         self.metrics_conf_path = os.path.join(config_dir, env("METRICS_CONF") or "metrics.conf")
         # app.conf (optional): the application's components. Without it, one
         # component from APP_DEPLOYMENT / APP_LABEL_SELECTOR (qos-app).

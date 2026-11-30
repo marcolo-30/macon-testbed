@@ -132,6 +132,8 @@ placement and policy as 0, so a stopped agent leaves no stale series.
 | `COOLDOWN_S` | `20` | Pause after each migration |
 | `ROLLOUT_TIMEOUT_S` | `180` | Migration fails after this |
 | `AGENT_CONFIG_DIR` | script dir | Where `policy.conf`, `metrics.conf`, `policies/` live |
+| `POLICY_CONF`, `METRICS_CONF`, `APP_CONF` | `policy.conf`, `metrics.conf`, `app.conf` | File names inside `AGENT_CONFIG_DIR` (one set per agent when several run) |
+| `OTEL_SERVICE_NAME` | `macon-agent` | `service.name` of the agent's OTLP metrics (label `service_name`) |
 | `RESULTS_DIR`, `RUN_ID` | `../results`, `agent-<UTC time>` | Event log location |
 
 In compose (`make agent-up`) the agent runs as the host user, mounts
@@ -160,6 +162,45 @@ make compare A=<run> B=<run>
 `make experiment` resets the testbed before every run (fresh app pod on
 `APP_NODE`, no load, all nodes idle), writes `policy.conf`, and starts the agent
 with `RUN_ID` set to the run id.
+
+## Two independent agents (MAS, arm 1)
+
+Two sites in one cluster, each with its own onco-pipeline: site `a` in
+namespace `hosp-a` (home fog-1), site `b` in `hosp-b` (home fog-2). Compose
+services `agent-a` and `agent-b` (profile `mas`) run one agent per site with
+the same policy and no coordination between them:
+
+| | agent-a | agent-b |
+|---|---|---|
+| JID | `agent_a@macon.local` | `agent_b@macon.local` |
+| Namespace | `hosp-a` | `hosp-b` |
+| App / metrics conf | `app-onco-a.conf`, `metrics-onco-a.conf` | `app-onco-b.conf`, `metrics-onco-b.conf` |
+| Policy conf | `policy-a.conf` | `policy-b.conf` |
+| Kubeconfig | `workloads/.generated/kubeconfig-macon-agent-a.yaml` | `...-b.yaml` |
+| Events | `results/<RUN>-a/events.jsonl` | `results/<RUN>-b/events.jsonl` |
+| OTLP `service_name` | `macon-agent-a` | `macon-agent-b` |
+
+The metrics confs read the app QoS and stage times of their own site
+(`site="a"` / `site="b"`); node CPU and link RTT are global, so each agent
+sees the load of the other site. `analysis` may move to any fog or cloud node,
+including the other site's fog and the shared cloud-1.
+
+```bash
+# needs make up, cluster-up and both sites deployed (namespaces hosp-a, hosp-b)
+make mas-up RUN=mas001                 # prepare + start both (POLICY=qos_threshold PARAMS='{}' by default)
+make mas-logs                          # follow both MAPE loops
+make mas-prepare POLICY=passive        # change the policy of both agents (hot reload, no restart)
+make mas-stop                          # stop both
+make mas-clean                         # stop + remove their RBAC, kubeconfigs and policy-a/b.conf
+```
+
+`make mas-prepare` (`scripts/mas-agents.sh`) checks that both sites exist,
+applies `k8s/apps/macon-agent-rbac-hosp-{a,b}.yaml` (per site: list pods in
+its namespace, get/patch only its `onco-analysis` Deployment, list nodes),
+writes each kubeconfig (never printed), registers the XMPP accounts
+(`AGENT_A_USER`/`AGENT_A_PASSWORD`, `AGENT_B_*`; default `agent_a`/`agent_b`,
+`change-me`) and writes `policy-a.conf` / `policy-b.conf`. The single
+`agent` service and `make agent-up` are unchanged.
 
 ## Limitations
 

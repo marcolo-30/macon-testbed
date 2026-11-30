@@ -1,6 +1,27 @@
 # MANAGEMENT PLANE — everything that must survive between experiments lives in named volumes.
 name: macon
 
+# Shared settings of the MAS agents (agent-a, agent-b), see below.
+x-mas-env: &mas-env
+  XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
+  PROMETHEUS_URL: http://prometheus:9090
+  OTLP_ENDPOINT: http://otel-collector:4317
+  RESULTS_DIR: /results
+  AGENT_CONFIG_DIR: /config
+
+x-mas-agent: &mas-agent
+  profiles: ["mas"]
+  build: ./agent
+  restart: unless-stopped
+  user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+  volumes:
+    - ./results:/results
+    - ./workloads/.generated:/kube:ro    # directory mount: a regenerated kubeconfig is seen
+    - ./agent:/config:ro                 # confs and policies/ (hot reload)
+  depends_on:
+    ejabberd:
+      condition: service_healthy
+
 services:
   ejabberd:
     build: ./ejabberd
@@ -93,6 +114,38 @@ services:
     depends_on:
       ejabberd:
         condition: service_healthy
+
+  # MAS experiment, arm 1: two independent MACON agents (no coordination), one
+  # per site (namespace hosp-a / hosp-b), each with its own JID, kubeconfig and
+  # app/metrics/policy conf. `make mas-up` prepares them (scripts/mas-agents.sh)
+  # and starts them with RUN_ID=<run>: events in results/<run>-a and <run>-b.
+  agent-a:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_A_USER:-agent_a}
+      AGENT_PASSWORD: ${AGENT_A_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-a     # Prometheus label service_name
+      RUN_ID: ${RUN_ID:-mas}-a
+      APP_NAMESPACE: hosp-a
+      APP_CONF: app-onco-a.conf
+      METRICS_CONF: metrics-onco-a.conf
+      POLICY_CONF: policy-a.conf           # written by scripts/mas-agents.sh
+      KUBECONFIG: /kube/kubeconfig-macon-agent-a.yaml
+
+  agent-b:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_B_USER:-agent_b}
+      AGENT_PASSWORD: ${AGENT_B_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-b
+      RUN_ID: ${RUN_ID:-mas}-b
+      APP_NAMESPACE: hosp-b
+      APP_CONF: app-onco-b.conf
+      METRICS_CONF: metrics-onco-b.conf
+      POLICY_CONF: policy-b.conf
+      KUBECONFIG: /kube/kubeconfig-macon-agent-b.yaml
 
 volumes:
   ejabberd-db:

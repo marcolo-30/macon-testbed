@@ -23,6 +23,7 @@ help:          ## List the commands (default when running plain `make`)
 	@echo "Topology: FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) (override on the command line or in local.mk)"
 
 .PHONY: preflight up down nuke cluster-up cluster-down bootstrap agent agent-up agent-logs agent-stop backup snapshot
+.PHONY: mas-prepare mas-up mas-logs mas-stop mas-clean
 
 ##@ Layers: management plane, cluster
 preflight:     ## Verify prerequisites
@@ -33,10 +34,10 @@ up: preflight  ## Management plane
 	$(MAKE) bootstrap
 
 down:          ## Stop containers, KEEP volumes
-	docker compose --profile agent down
+	docker compose --profile agent --profile mas down
 
 nuke:          ## Delete EVERYTHING including volumes (asks for confirmation)
-	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose --profile agent down -v
+	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose --profile agent --profile mas down -v
 
 cluster-up: preflight  ## Plane under test (Terraform + k3d)
 	terraform -chdir=infra init -input=false
@@ -61,6 +62,23 @@ agent-logs:    ## Follow the agent log (Ctrl+C stops the log, not the agent)
 
 agent-stop:    ## Stop the agent (the rest of the stack keeps running)
 	docker compose --profile agent stop agent
+
+##@ MAS: two independent agents (sites hosp-a, hosp-b; needs both sites deployed)
+mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=qos_threshold] [PARAMS='{...}']
+	./scripts/mas-agents.sh
+
+mas-up: mas-prepare  ## Start agent-a and agent-b: make mas-up [RUN=mas001] (events in results/<RUN>-a, -b)
+	@RUN_ID=$${RUN:-mas-$$(date -u +%Y%m%d-%H%M%S)}; echo "RUN_ID=$$RUN_ID"; \
+	RUN_ID=$$RUN_ID docker compose --profile mas up -d --build --force-recreate agent-a agent-b
+
+mas-logs:      ## Follow both MAS agent logs (Ctrl+C stops the log, not the agents)
+	docker compose --profile mas logs -f --tail=50 agent-a agent-b
+
+mas-stop:      ## Stop agent-a and agent-b
+	docker compose --profile mas stop agent-a agent-b
+
+mas-clean: mas-stop  ## Stop the MAS agents and remove their RBAC, kubeconfigs and policy-a/b.conf
+	./scripts/mas-agents.sh delete
 
 ##@ Data
 backup:        ## Back up the management volumes
@@ -108,7 +126,7 @@ stack-nuke:    ## Delete EVERYTHING, volumes included (asks for confirmation)
 	@read -p "This deletes the cluster AND the volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ]
 	-$(MAKE) load-stop
 	$(MAKE) cluster-down
-	docker compose --profile agent down -v
+	docker compose --profile agent --profile mas down -v
 
 status:        ## State of the three layers
 	@echo "--- management plane"
