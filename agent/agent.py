@@ -21,6 +21,8 @@ import spade
 from kubernetes import client, config
 from spade.behaviour import OneShotBehaviour, PeriodicBehaviour
 
+import cnp   # Contract Net between agents (agent/cnp.py)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -333,6 +335,9 @@ class PlanBehaviour(OneShotBehaviour):
             agent.target_component = component
             if component in agent.components and agent.components[component].get("migrable", True):
                 target = agent.policy.select_target_node()               # where
+                if target == cnp.REMOTE:      # outside my site: Contract Net with PEERS
+                    target = (await agent.cnp.negotiate(self, agent.policy.cnp_request(component))
+                              if agent.cnp else None)
             reason = agent.policy.get_reason(target) if target else None
         except Exception as e:
             print(f"[Plan] ❌ Error en la policy: {e!r}")
@@ -342,6 +347,8 @@ class PlanBehaviour(OneShotBehaviour):
             print(f"[Plan] No valid move (component={component!r}, target={target!r}). Abortando.")
             log_event("migration_skipped", component=component, origin=origin, target=target,
                       policy=agent.policy_name)
+            if agent.cnp and target:   # free a node awarded by Contract Net
+                await agent.cnp.after_migration(self, component, origin, target, False)
             agent.migration_in_flight = False
             return
 
@@ -420,6 +427,11 @@ class ExecuteBehaviour(OneShotBehaviour):
         else:
             log_event("migration_failed", component=component, origin=origin, target=target,
                       ready_s=rnd(ready_s), seconds=rnd(seconds))
+        if agent.cnp:   # INFORM done / FAILURE to the new host, RELEASE to the old one
+            try:
+                await agent.cnp.after_migration(self, component, origin, target, ok)
+            except Exception as e:
+                print(f"[Execute] ❌ Contract Net: {e!r}")
 
         try:
             await asyncio.sleep(agent.cooldown_s)
@@ -531,6 +543,10 @@ class ClusterAgent(spade.agent.Agent):
         self.telemetry = Telemetry(self)
         self.active_metrics = {}
         self.current_metrics_mtime = 0.0
+        # Contract Net (multi-agent): only with PEERS or OFFER_NODES set.
+        self.cnp = cnp.ContractNet.from_env(self, log_event)
+        if self.cnp:
+            self.cnp.start()
 
         log_event("agent_started", components=self.components, primary=self.primary,
                   deployment=self.deployment, namespace=self.namespace,
