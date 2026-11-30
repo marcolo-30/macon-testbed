@@ -167,6 +167,25 @@ migrations and resource cost.
 6. Agent: application with components; policy API when / what / where; QoS-driven threshold policy.
 7. Experiments: passive vs threshold on this app, then the predictive policy (v0.6.0).
 
+## Two sites (v0.7, multi-agent)
+
+Two hospitals run as independent copies of the pipeline in the same cluster,
+one namespace each, with the same Deployment names inside:
+
+| Site | Namespace | scanner + ingest | broker, assembler, analysis, triage | archive |
+|---|---|---|---|---|
+| a | `hosp-a` | edge-1 | fog-1 | cloud-1 |
+| b | `hosp-b` | edge-3 | fog-2 | cloud-1 |
+
+`SITE=a|b scripts/onco-up.sh` deploys a site; `SITE=a|b scripts/onco-load.sh`
+runs its scanner; `SITE=a|b scripts/onco-collect.py` keeps only its series.
+The site manifest is generated from `k8s/apps/onco-pipeline.yaml` by
+`scripts/onco-site.py` (namespace, nodes, label `site` on every object and pod).
+The same script appends `site=<a|b>` to `OTEL_RESOURCE_ATTRIBUTES`, and the
+collector turns resource attributes into labels, so every `onco_*` series
+carries `site` (e.g. `max(onco_app_qos{site="a"})`). Without `SITE` the scripts
+behave as in v0.5 (namespace `apps`, no `site` label).
+
 ## Open points
 
 - Bandwidth: links now have a `rate_mbit` limit (netem `rate`, in each
