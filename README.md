@@ -17,7 +17,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 
 ## Project status
 
-**Current version:** `v0.4.0` (2026-11-26)
+**Current version:** `v0.5.0` (2026-12-01)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -26,9 +26,10 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.3.0` | QoS application, k6 load generator, inter-node latency probe, pinned versions | Done |
 | `v0.3.1` | Configurable hierarchical topology (fog groups, edges per fog), one-command `stack-up`/`stack-down`/`status`, `make verify` | Done |
 | `v0.4.0` | MACON agent (MAPE-K, hot-swappable policies, migration by nodeSelector), reproducible experiments (`make experiment`, load profiles with seeds, cost J, figures, paired comparison) | Done |
-| `v0.5.0` | IoT/smart-city microservice application (inspired by µBench); move components, general target selection | Planned |
-| `v0.6.0` | Predictive (ML) policy compared with passive and threshold | Planned |
-| `v0.7.0` | Multi-agent coordination over XMPP | Planned |
+| `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
+| `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Planned |
+| `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application | Planned |
+| `v0.8.0` | Proactive policy (trend and decision tree) compared with no agent and the reactive agent | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 **Everyday commands**
@@ -253,7 +254,28 @@ Passive (never migrates) against `threshold` with target `parent` (edge-1 -> fog
 | Lost requests | 979 ± 352 | **439 ± 169** |
 | Migrations | 0 | 5.6 ± 0.9 |
 
-Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a predictive policy (v0.6.0).
+Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a proactive policy (v0.8.0).
+
+### Oncology imaging pipeline (v0.5.0)
+
+A more realistic application in `apps/onco-pipeline` (design in [`apps/onco-pipeline/DESIGN.md`](apps/onco-pipeline/DESIGN.md)): a scanner on edge-1 sends imaging studies over MQTT through ingest, assembler, analysis, triage and archive. `analysis` is stateful and migrable; the rest stay put. The pipeline publishes its own QoS, `onco_app_qos` (0-1), which the agent reads together with the node metrics.
+
+```bash
+scripts/onco-up.sh                                   # build, import and (re)deploy the pipeline
+PROFILE=onoff-long SEED=1 RUN=<run> scripts/onco-load.sh   # one load run (scanner Job)
+```
+
+The agent runs with `agent/app-onco.conf`, `agent/metrics-onco.conf` and the `qos_threshold` policy: it acts when the application QoS stays under 0.8, picks the slowest migrable component, and moves it to the node with the most free CPU and acceptable latency. Per-run collection, figures and the paired comparison: `scripts/onco-collect.py`, `scripts/plot-onco.py`, `scripts/onco-compare-n.py`; raw series per run: `scripts/prom-export-runs.py`. `tools/results-viewer/` opens a Prometheus snapshot with Grafana offline (dashboard `Continuum / Onco`).
+
+Result, no agent against `qos_threshold`, profile `onoff-long`, seeds 1-10, paired (exact Wilcoxon, two-sided):
+
+| | No agent | qos_threshold | p |
+|---|---|---|---|
+| Mean application QoS | 0.85 | **0.91** | 0.006 |
+| Time with QoS < 0.8 (s) | 236 | **123** | 0.014 |
+| End-to-end p95 (s) | 55 | **43** | 0.010 |
+
+The agent was better in 9 of 10 seeds, with 3.5 migrations per run (24 MiB of state moved, 3.2 s until ready) and no study lost.
 
 ## 5. Troubleshooting
 
