@@ -1,0 +1,335 @@
+"""Pipeline behind `macon up`, `macon down` and `macon run`.
+
+cluster (only if the topology differs, and only with --yes) -> apps -> agents.
+Apps and agents come from plug-ins (macon/plugins.py); missing ones are skipped.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+import yaml
+
+from macon import plugins, topology
+from macon.kube import Kube, docs_of
+from macon.topology import REPO
+
+AGENTS_NS = "macon-agents"
+
+
+def _now():
+    t = time.time()
+    return {"utc": datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": round(t, 3)}
+
+
+def results_dir():
+    return os.environ.get("MACON_RESULTS_DIR") or str(REPO / "results")
+
+
+def run_id(scenario, arm, seed):
+    return f"{scenario['name']}-{arm}-s{seed}"
+
+
+# --- cluster -----------------------------------------------------------------
+
+def cluster_command(scenario):
+    """(argv, extra env) of the make call that creates / updates the cluster."""
+    mv, uniform = topology.make_vars(scenario)
+    env = {} if uniform else {"TF_VAR_workers": topology.tf_env(scenario)["TF_VAR_workers"]}
+    return ["make", "cluster-up"] + [f"{k}={v}" for k, v in mv.items()], env
+
+
+def _run_make(argv, extra_env, log):
+    env = dict(os.environ)
+    env.pop("TF_VAR_workers", None)
+    env.update(extra_env)
+    log("    $ " + " ".join(argv) + (" (with TF_VAR_workers from the scenario)" if extra_env else ""))
+    subprocess.run(argv, cwd=REPO, env=env, check=True)
+
+
+def cluster_step(scenario, kube, yes=False, log=print):
+    """Leave the cluster alone if it matches the scenario; otherwise create / update it with --yes."""
+    log("--- cluster")
+    net = subprocess.run(["docker", "network", "inspect", "macon_default"], capture_output=True)
+    if net.returncode != 0:
+        raise RuntimeError("Docker network macon_default not found: start the management plane first (make up)")
+    argv, env = cluster_command(scenario)
+    if kube.reachable():
+        diffs = topology.live_diff(scenario, kube.live_nodes())
+        if not diffs:
+            log("    the live cluster matches the scenario: no change")
+            return False
+        log("    the live cluster differs from the scenario:")
+        for d in diffs:
+            log(f"      {d}")
+        what = "update (or recreate, if the number of workers changes) the cluster; apps on it are redeployed"
+    else:
+        what = "create the cluster (about 8-10 min)"
+    log(f"    would {what} with:")
+    log("    $ " + " ".join(argv) + (" (plus TF_VAR_workers, see `macon tfvars`)" if env else ""))
+    if not yes:
+        raise RuntimeError("cluster change needed: re-run with --yes to apply it (or `macon plan` to preview)")
+    if kube.dry_run:
+        log("    (dry run: not applied)")
+        return True
+    _run_make(argv, env, log)
+    return True
+
+
+# --- apps --------------------------------------------------------------------
+
+def _deployments(docs):
+    return [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs if d.get("kind") == "Deployment"]
+
+
+def app_docs(app, scenario, log=print):
+    mod = plugins.app_module(app["type"], log)
+    return mod, (docs_of(mod.render(app, scenario)) if mod else [])
+
+
+def apps_up(scenario, kube, build=False, log=print):
+    log("--- apps")
+    if not scenario["apps"]:
+        log("    no apps in the scenario")
+    for app in scenario["apps"]:
+        log(f"  {app['name']} ({app['type']}) -> namespace {app['namespace']}, domain {app['domain']}")
+        mod, docs = app_docs(app, scenario, log)
+        if mod is None:
+            continue
+        if build and hasattr(mod, "build"):
+            log("    build")
+            if not kube.dry_run:
+                mod.build()
+        kube.ensure_namespace(app["namespace"], {"macon/scenario": scenario["name"], "macon/app": app["name"],
+                                                 "macon/domain": app["domain"]})
+        kube.apply(docs)
+        for ns, name in _deployments(docs):
+            kube.rollout_status(ns or app["namespace"], name)
+
+
+def apps_reset(scenario, kube, run, log=print):
+    """Known state before a run: manifests re-applied (undoes migrations), fresh pods."""
+    log("--- reset apps")
+    for app in scenario["apps"]:
+        mod, docs = app_docs(app, scenario, log)
+        if mod is None:
+            continue
+        if hasattr(mod, "reset"):
+            mod.reset(app, scenario, run)
+            continue
+        kube.apply(docs)
+        for ns, name in _deployments(docs):
+            kube.rollout_restart(ns or app["namespace"], name)
+
+
+def apps_down(scenario, kube, log=print):
+    log("--- apps")
+    for app in scenario["apps"]:
+        kube.delete_namespace(app["namespace"])
+
+
+# --- agents ------------------------------------------------------------------
+
+def agent_docs(scenario, arm, run, log=print):
+    if arm == "none":
+        return []
+    mod = plugins.agents_module(log)
+    return docs_of(mod.render(scenario, arm, run)) if mod else []
+
+
+def agents_up(scenario, kube, arm, run, build=False, log=print):
+    log(f"--- agents (arm {arm})")
+    if arm == "none":
+        log("    arm none: no agents")
+        return []
+    mod = plugins.agents_module(log)
+    if mod is None:
+        return []
+    if build and hasattr(mod, "build"):
+        log("    build")
+        if not kube.dry_run:
+            mod.build()
+    docs = docs_of(mod.render(scenario, arm, run))
+    kube.apply(docs)
+    for ns, name in _deployments(docs):
+        kube.rollout_status(ns or AGENTS_NS, name)
+    return docs
+
+
+def agents_down(kube, docs, log=print):
+    """Delete the agents' objects but keep their namespace (shared, fast to reuse)."""
+    log("--- agents down")
+    kube.delete([d for d in docs if d.get("kind") != "Namespace"])
+
+
+# --- commands ----------------------------------------------------------------
+
+def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
+    kube = Kube(dry_run=dry_run, log=log)
+    cluster_step(scenario, kube, yes=yes, log=log)
+    apps_up(scenario, kube, build=build, log=log)
+    arm = arm or next((a for a in scenario["arms"] if a != "none"), "none")
+    agents_up(scenario, kube, arm, f"{scenario['name']}-up", build=build, log=log)
+
+
+def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
+    kube = Kube(dry_run=dry_run, log=log)
+    if kube.reachable():
+        docs = []
+        for arm in scenario["arms"]:
+            docs += agent_docs(scenario, arm, f"{scenario['name']}-down", log)
+        agents_down(kube, docs, log)
+        apps_down(scenario, kube, log)
+    else:
+        log("cluster not reachable: nothing to remove from it")
+    if cluster:
+        log("--- cluster")
+        if not yes:
+            raise RuntimeError("--cluster destroys the cluster: add --yes")
+        if dry_run:
+            log("    $ make cluster-down (dry run: not run)")
+        else:
+            _run_make(["make", "cluster-down"], {}, log)
+
+
+def _git():
+    def git(*args):
+        p = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else ""
+    return {"sha": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+
+
+def load_duration_s(scenario, seed):
+    """Longest load schedule of the apps (profile + seed), for the wait timeout."""
+    longest = 0
+    for app in scenario["apps"]:
+        p = subprocess.run([sys.executable, str(REPO / "scripts" / "loadgen-schedule.py"),
+                            "--profile", app["load"]["profile"], "--seed", str(seed)],
+                           capture_output=True, text=True)
+        if p.returncode == 0:
+            longest = max(longest, json.loads(p.stdout).get("duration_s", 0))
+    return longest
+
+
+def _write(path, content):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def _public(docs):
+    """Documents safe to store with the results (never Secrets)."""
+    return [d for d in docs if d.get("kind") != "Secret"]
+
+
+def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print):
+    run = os.path.basename(outdir)
+    manifest = {"run_id": run, "scenario": scenario["name"], "scenario_path": scenario["path"],
+                "arm": arm, "seed": seed, "policy": scenario["agents"]["policy"] if arm != "none" else "none",
+                "params": scenario["agents"]["params"] if arm != "none" else {},
+                "git": _git(), "argv": sys.argv, "status": "running", "times": {"start": _now()}}
+    mpath = os.path.join(outdir, "manifest.json")
+
+    def save():
+        if not kube.dry_run:
+            _write(mpath, json.dumps(manifest, indent=1) + "\n")
+
+    if not kube.dry_run:
+        os.makedirs(outdir)
+        shutil.copyfile(scenario["path"], os.path.join(outdir, "scenario.yaml"))
+        _write(os.path.join(outdir, "scenario.json"), json.dumps(scenario, indent=1) + "\n")
+    save()
+
+    agents = []
+    try:
+        # 1. prepare: no agents, apps in their initial state, then the agents of this arm
+        agents_down(kube, agent_docs(scenario, "reactive", run, log), log)
+        apps_reset(scenario, kube, run, log)
+        if settle_s and not kube.dry_run:
+            log(f"    settling {settle_s}s")
+            time.sleep(settle_s)
+        agents = agents_up(scenario, kube, arm, run, log=log)
+        manifest["times"]["agents_ready"] = _now()
+
+        # per-app configuration, as the agents see it
+        if not kube.dry_run:
+            for name, confs in plugins.app_confs(scenario, log).items():
+                _write(os.path.join(outdir, "apps", name, "app.conf"), json.dumps(confs["app_conf"], indent=1) + "\n")
+                _write(os.path.join(outdir, "apps", name, "metrics.conf"),
+                       json.dumps(confs["metrics_conf"], indent=1) + "\n")
+            _write(os.path.join(outdir, "agents.yaml"), yaml.safe_dump_all(_public(agents), sort_keys=False))
+
+        # 2. load
+        log("--- load")
+        load = []
+        for app in scenario["apps"]:
+            mod = plugins.app_module(app["type"], log)
+            if mod is not None and hasattr(mod, "load_job"):
+                load += docs_of(mod.load_job(app, scenario, seed, run))
+        jobs = [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in load if d.get("kind") == "Job"]
+        kube.delete([d for d in load if d.get("kind") == "Job"])        # Jobs are immutable
+        manifest["times"]["load_start"] = _now()
+        kube.apply(load)
+        if not kube.dry_run:
+            _write(os.path.join(outdir, "load.yaml"), yaml.safe_dump_all(_public(load), sort_keys=False))
+        save()
+
+        # 3. wait for the load, then let the system recover
+        timeout = int(load_duration_s(scenario, seed) * 1.5) + 600
+        log(f"    waiting for {len(jobs)} load job(s) (timeout {timeout}s)")
+        manifest["jobs"] = kube.wait_jobs(jobs, timeout)
+        manifest["times"]["load_end"] = _now()
+        log(f"    jobs: {manifest['jobs']}; recovery {post_s}s")
+        if post_s and not kube.dry_run:
+            time.sleep(post_s)
+
+        # 4. collect
+        log("--- collect")
+        if not kube.dry_run:
+            for ns, name in jobs:
+                _write(os.path.join(outdir, f"load-{name}.log"), kube.logs(ns, f"job/{name}"))
+            for app in scenario["apps"]:
+                mod = plugins.app_module(app["type"], log)
+                if mod is not None and hasattr(mod, "collect"):
+                    mod.collect(app, scenario, run, os.path.join(outdir, "apps", app["name"]))
+            mod = plugins.agents_module(log)
+            if arm != "none" and mod is not None and hasattr(mod, "collect"):
+                mod.collect(scenario, run, outdir)
+        failed = [j for j, s in manifest["jobs"].items() if s not in ("complete", "dry-run")]
+        manifest["status"] = "load-failed" if failed else "ok"
+    except BaseException as e:
+        manifest["status"] = f"aborted: {type(e).__name__}: {e}"
+        raise
+    finally:
+        try:
+            agents_down(kube, agents, log)
+        finally:
+            manifest["times"]["end"] = _now()
+            save()
+    log(f"=== {run}: {manifest['status']} -> {outdir}")
+    return manifest
+
+
+def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):
+    kube = Kube(dry_run=dry_run, log=log)
+    runs = [(arm, seed, os.path.join(results_dir(), run_id(scenario, arm, seed)))
+            for arm in scenario["arms"] for seed in scenario["seeds"]]
+    taken = [d for _, _, d in runs if os.path.exists(d)]
+    if taken:
+        raise RuntimeError(f"results already exist (choose another scenario name or move them): {', '.join(taken)}")
+    if _git()["dirty"] and not allow_dirty and not dry_run:
+        raise RuntimeError("uncommitted changes: commit them, or --allow-dirty for a test run (the manifest records it)")
+    if not kube.reachable():
+        raise RuntimeError("cluster not reachable: run `macon up` first")
+    diffs = topology.live_diff(scenario, kube.live_nodes())
+    if diffs:
+        raise RuntimeError("the live cluster differs from the scenario (`macon up` first): " + "; ".join(diffs))
+    log(f"=== {scenario['name']}: {len(runs)} run(s) = arms {scenario['arms']} x seeds {scenario['seeds']}")
+    results = []
+    for i, (arm, seed, outdir) in enumerate(runs, 1):
+        log(f"\n=== [{i}/{len(runs)}] {os.path.basename(outdir)}")
+        results.append(run_one(scenario, kube, arm, seed, outdir, post_s=post_s, settle_s=settle_s, log=log))
+    return results

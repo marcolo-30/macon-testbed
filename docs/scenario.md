@@ -53,6 +53,55 @@ ceilings within `ram_budget_mb` (edge 1024, fog 2048, cloud 4096 MB), every fog 
 at most one domain (fogs not listed in any domain get their own domain), app
 domains exist, app names unique.
 
+Details fixed by the implementation (`macon/scenario.py`):
+
+- Fogs are named `fog-1` ... `fog-N` without gaps (any order in the file); a fog may
+  have `edges: 0`. A fog not listed in any domain gets the domain `d<i>` (fog-i);
+  if that name is already used by another domain, the scenario is rejected.
+- Defaults: `clouds: 0`, `domains` one per fog, `load: {profile: ramp, seed: 1,
+  scale: 1.0}` (the profile must exist), `agents: {policy: passive, params: {},
+  cloud_agent: true}`, `arms: [reactive]`, `seeds: [1]`. `policy` is `passive` or a
+  file in `agent/policies/`. `proactive` is rejected until v0.8.
+- Unknown keys are errors (typos do not pass silently). App names: at most 59
+  characters (namespace `app-<name>`); scenario names: at most 40.
+- Composite QoS: `latency` needs `slo_ms`; the weights are normalised in the
+  resolved scenario.
+- Invalid scenario: message on stderr, exit code 2.
+
+### Resolved scenario (what the plug-ins receive)
+
+`macon.scenario.load(path)` returns plain dicts:
+
+```
+{"name": "example",
+ "topology": {"ram_budget_mb": 13000},
+ "nodes": [{"name": "edge-1", "tier": "edge", "parent": "fog-1", "domain": "d1"}, ...,   # edges first
+           {"name": "fog-1", "tier": "fog", "parent": None, "domain": "d1"}, ...,
+           {"name": "cloud-1", "tier": "cloud", "parent": None, "domain": None}],
+ "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
+ "clouds": ["cloud-1"],
+ "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
+ "agents": {"policy", "params", "cloud_agent"},
+ "arms": [...], "seeds": [...],
+ "path": "<absolute path of the scenario file>"}
+```
+
+`nodes` is in worker order: `nodes[i]` is the k3d container `k3d-continuum-agent-i`.
+`spec` is passed through untouched (paths are relative to the repo root).
+
+### Cluster (Terraform inputs)
+
+The tier and link profiles are read from the defaults in `infra/variables.tf`.
+A uniform hierarchy (every fog with the same number >= 1 of edges) maps to the
+counts only (`FOG`, `EDGE_PER_FOG`, `CLOUD`, `RAM_BUDGET_MB`), exactly like a hand
+typed `make cluster-up`; any other topology adds the explicit `workers` list
+(`TF_VAR_workers`, same order and fields as the generated one; links are still
+generated from `link_profiles`). `macon tfvars` prints them; `macon plan` runs
+`terraform plan` with them. `macon up` compares the live node labels with the
+scenario and only calls `make cluster-up` when they differ, and only with `--yes`.
+Keep using the same scenario afterwards: a plain `make cluster-up` with other
+counts would change the cluster back.
+
 ## 2. Application QoS contract
 
 Every application exposes, through OpenTelemetry (exported to the OTel agent of
@@ -85,6 +134,24 @@ never knows which application it manages.
 Each app type declares its components for the agent (`app.conf` format of
 `agent/app-onco.conf`): deployment, migrable, allowed tiers, peers, state size.
 
+### Plug-ins (how `macon` calls the apps and the agents)
+
+- `macon/apps/<type>.py` (`qos-app` -> `qos_app.py`): `render(app, scenario) ->
+  list[str]` (k8s YAML), `agent_conf(app, scenario) -> dict` (app.conf),
+  `metrics_conf(app, scenario) -> dict`; optional `build()` (image build + `k3d image
+  import`), `load_job(app, scenario, seed, run_id) -> list[str]` (its `Job` objects
+  are waited for), `reset(app, scenario, run_id)` (default: re-apply `render` and
+  `rollout restart` its Deployments) and `collect(app, scenario, run_id, outdir)`.
+- `macon/agents.py`: `render(scenario, arm, run_id) -> list[str]`, optional
+  `build()` and `collect(scenario, run_id, outdir)`. `macon` deletes the rendered
+  objects after each run (except `Namespace` objects). Object names must not
+  depend on `run_id` or `arm`, so the objects of an interrupted run are found and
+  removed before the next one. `macon.plugins.app_confs(scenario)` returns each
+  app's `app_conf` and `metrics_conf`.
+- `macon` creates the namespace `app-<name>` (labels `macon/scenario`,
+  `macon/app`, `macon/domain`) before applying `render`. A missing plug-in is
+  reported and skipped. `Secret` objects are never copied into `results/`.
+
 ## 3. Agents
 
 - One agent per domain, plus one monitor-only agent per cloud node when
@@ -107,3 +174,34 @@ Each app type declares its components for the agent (`app.conf` format of
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
 | `onco` | The v0.5 oncology pipeline (MQTT) | composite (existing `onco_app_qos`, exposed as `app_qos`) |
+
+## 5. Usage
+
+```bash
+pip install -r macon/requirements.txt          # PyYAML (already there if the agent deps are installed)
+python3 -m macon validate scenarios/uneven.yaml
+python3 -m macon topology scenarios/uneven.yaml
+python3 -m macon tfvars   scenarios/uneven.yaml   # TF_VAR_* (or --format json)
+python3 -m macon plan     scenarios/uneven.yaml   # terraform plan of infra/ (applies nothing)
+python3 -m macon up       scenarios/uneven.yaml [--yes] [--dry-run] [--no-build] [--arm reactive]
+python3 -m macon run      scenarios/uneven.yaml [--allow-dirty] [--post-s 60] [--settle-s 30] [--dry-run]
+python3 -m macon down     scenarios/uneven.yaml [--cluster --yes]
+python3 -m unittest discover -s macon/tests -t .
+```
+
+Make wrappers: `make scenario-topology|scenario-up|scenario-run|scenario-down
+SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios: `example`,
+`current-7` (today's cluster: `macon up` leaves it untouched), `uneven`,
+`edge-fog-only` (no cloud), `one-domain-two-fogs`.
+
+`macon run`, per arm x seed (run id `<scenario>-<arm>-s<seed>`; it refuses to
+overwrite existing results or to run with uncommitted changes): delete leftover
+agents, reset the apps, wait `--settle-s`, deploy the agents of the arm (`none` =
+no agents), apply every app's `load_job` and wait for its Jobs, wait `--post-s`,
+collect, delete the agents. `results/<run-id>/`: `manifest.json` (run id, arm,
+seed, policy, params, git SHA and dirty flag, times `start`, `agents_ready`,
+`load_start`, `load_end`, `end`, job states, status), `scenario.yaml` (copy),
+`scenario.json` (resolved), `apps/<app>/{app.conf,metrics.conf}`, `agents.yaml`,
+`load.yaml`, `load-<job>.log`, plus whatever the plug-ins' `collect` write.
+`MACON_RESULTS_DIR` overrides `results/`; an exported `KUBECONFIG` overrides the
+generated one.
