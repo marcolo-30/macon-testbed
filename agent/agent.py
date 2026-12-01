@@ -472,6 +472,12 @@ class ExecuteBehaviour(OneShotBehaviour):
             agent.migration_in_flight = False
 
 
+# MAPE behaviours take no messages (Contract Net has its own behaviours and
+# templates); without a template SPADE would copy every message into them.
+for _mape in (MonitorBehaviour, AnalyzeBehaviour, PlanBehaviour, ExecuteBehaviour):
+    _mape.match = cnp.receives_nothing
+
+
 # --- Agent ------------------------------------------------------------------
 
 class ClusterAgent(spade.agent.Agent):

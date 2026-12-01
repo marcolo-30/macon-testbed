@@ -1,0 +1,22 @@
+# One administrative domain spanning both fogs: a single domain agent manages
+# fog-1, fog-2 and their four edges; the cloud keeps its monitor-only agent.
+name: one-domain-two-fogs
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+domains:
+  d1: {fogs: [fog-1, fog-2]}
+apps:
+  - name: app1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff-long}
+agents:
+  policy: qos_cnp
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1]

@@ -1,0 +1,26 @@
+# Example from docs/scenario.md: uneven fogs, one ubench app, two arms.
+name: example
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 1}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: app1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos:
+      kind: simple
+      slo_ms: 300
+    load: {profile: onoff-long, seed: 1, scale: 1.0}
+agents:
+  policy: qos_cnp
+  params: {}
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1]

@@ -1,0 +1,19 @@
+# No cloud tier: two fog groups of two edges each; migrations stay in the edge/fog layers.
+name: edge-fog-only
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 0
+apps:
+  - name: app1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff-long}
+agents:
+  policy: qos_cnp
+  cloud_agent: false
+arms: [none, reactive]
+seeds: [1]

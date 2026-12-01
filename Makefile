@@ -155,6 +155,24 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 	@terraform -chdir=infra init -input=false >/dev/null
 	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
 
+.PHONY: scenario-check scenario-topology scenario-up scenario-run scenario-down
+
+##@ Scenarios (one YAML file: topology, domains, apps, agents, arms; docs/scenario.md)
+scenario-check:
+	@[ -n "$(SCENARIO)" ] || { echo "Set SCENARIO=scenarios/<name>.yaml"; exit 2; }
+
+scenario-topology: scenario-check  ## Preview nodes, domains, links, RAM: make scenario-topology SCENARIO=scenarios/example.yaml
+	@python3 -m macon topology $(SCENARIO)
+
+scenario-up: scenario-check  ## Cluster (only if it differs; ARGS=--yes to change it) + apps + agents
+	python3 -m macon up $(SCENARIO) $(ARGS)
+
+scenario-run: scenario-check  ## Every arm x seed -> results/<scenario>-<arm>-s<seed>/ [ARGS=--allow-dirty]
+	python3 -m macon run $(SCENARIO) $(ARGS)
+
+scenario-down: scenario-check  ## Remove the scenario's agents and apps (ARGS='--cluster --yes' also destroys the cluster)
+	python3 -m macon down $(SCENARIO) $(ARGS)
+
 .PHONY: verify
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)

@@ -1,0 +1,300 @@
+"""Scenario file: parse, validate and resolve (docs/scenario.md, section 1).
+
+`load(path)` returns plain dicts (the shape documented in docs/scenario.md,
+"Resolved scenario"); every other module codes against that shape.
+"""
+import os
+import re
+
+import yaml
+
+from macon import topology
+
+NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
+FOG_RE = re.compile(r"^fog-([1-9][0-9]*)$")
+
+APP_TYPES = ("ubench", "qos-app", "onco")
+ARMS = ("none", "reactive")          # proactive arrives in v0.8
+QOS_TERMS = ("latency", "throughput", "errors")
+DEFAULT_RAM_BUDGET_MB = 13000
+DEFAULT_LOAD = {"profile": "ramp", "seed": 1, "scale": 1.0}
+
+
+class ScenarioError(Exception):
+    """Invalid scenario: the message says what to fix."""
+
+
+def _fail(msg):
+    raise ScenarioError(msg)
+
+
+def _keys(obj, where, allowed, required=()):
+    if not isinstance(obj, dict):
+        _fail(f"{where}: expected a mapping, got {type(obj).__name__}")
+    unknown = sorted(set(obj) - set(allowed))
+    if unknown:
+        _fail(f"{where}: unknown key(s) {', '.join(map(str, unknown))} (allowed: {', '.join(allowed)})")
+    for k in required:
+        if k not in obj:
+            _fail(f"{where}: missing required key '{k}'")
+
+
+def _name(value, where, max_len=63):
+    if not isinstance(value, str) or not NAME_RE.match(value) or len(value) > max_len:
+        _fail(f"{where}: '{value}' must match [a-z0-9-]+ (no leading/trailing '-', at most {max_len} chars)")
+    return value
+
+
+def _int(value, where, minimum):
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        _fail(f"{where}: expected an integer >= {minimum}, got {value!r}")
+    return value
+
+
+def _number(value, where, positive=True):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (positive and value <= 0):
+        _fail(f"{where}: expected a {'positive ' if positive else ''}number, got {value!r}")
+    return value
+
+
+def _topology(raw):
+    _keys(raw, "topology", ("fogs", "clouds", "ram_budget_mb"), required=("fogs",))
+    fogs = raw["fogs"]
+    if not isinstance(fogs, dict) or not fogs:
+        _fail("topology.fogs: expected a non-empty mapping such as {fog-1: {edges: 2}}")
+    indexed = []
+    for key, spec in fogs.items():
+        m = FOG_RE.match(str(key))
+        if not m:
+            _fail(f"topology.fogs: fog names must be fog-1, fog-2, ... (got '{key}')")
+        spec = {} if spec is None else spec
+        _keys(spec, f"topology.fogs.{key}", ("edges",), required=("edges",))
+        indexed.append((int(m.group(1)), key, _int(spec["edges"], f"topology.fogs.{key}.edges", 0)))
+    indexed.sort()
+    expected = [f"fog-{i}" for i in range(1, len(indexed) + 1)]
+    if [k for _, k, _ in indexed] != expected:
+        _fail(f"topology.fogs: fogs must be numbered from 1 without gaps ({', '.join(expected)}), "
+              f"got {', '.join(k for _, k, _ in indexed)}")
+    clouds = _int(raw.get("clouds", 0), "topology.clouds", 0)
+    budget = _int(raw.get("ram_budget_mb", DEFAULT_RAM_BUDGET_MB), "topology.ram_budget_mb", 1)
+    return [(k, e) for _, k, e in indexed], clouds, budget
+
+
+def _nodes(fogs, clouds):
+    """Edges numbered across fogs in order (fog-1's first), then fogs, then clouds."""
+    edges, n = [], 0
+    for fog, count in fogs:
+        for _ in range(count):
+            n += 1
+            edges.append({"name": f"edge-{n}", "tier": "edge", "parent": fog, "domain": None})
+    fog_nodes = [{"name": f, "tier": "fog", "parent": None, "domain": None} for f, _ in fogs]
+    cloud_nodes = [{"name": f"cloud-{i}", "tier": "cloud", "parent": None, "domain": None}
+                   for i in range(1, clouds + 1)]
+    return edges + fog_nodes + cloud_nodes
+
+
+def _domains(raw, fog_names, nodes):
+    owner = {}
+    domains = {}
+    if raw is not None:
+        if not isinstance(raw, dict) or not raw:
+            _fail("domains: expected a non-empty mapping such as {d1: {fogs: [fog-1]}} (or omit it)")
+        for dname, spec in raw.items():
+            _name(dname, f"domains.{dname}")
+            _keys(spec, f"domains.{dname}", ("fogs",), required=("fogs",))
+            fl = spec["fogs"]
+            if not isinstance(fl, list) or not fl:
+                _fail(f"domains.{dname}.fogs: expected a non-empty list of fog names")
+            for f in fl:
+                if f not in fog_names:
+                    _fail(f"domains.{dname}: unknown fog '{f}' (fogs: {', '.join(fog_names)})")
+                if f in owner:
+                    _fail(f"domains: {f} is in both '{owner[f]}' and '{dname}' (a fog belongs to at most one domain)")
+                owner[f] = dname
+            domains[dname] = sorted(fl, key=fog_names.index)
+    # Fogs not listed get their own domain d<i> (fog-i)
+    for f in fog_names:
+        if f not in owner:
+            dname = "d" + f.split("-")[1]
+            if dname in domains:
+                _fail(f"domains: {f} is in no domain and its default domain name '{dname}' is taken; "
+                      "list it in a domain explicitly")
+            domains[dname] = [f]
+            owner[f] = dname
+    result = {}
+    for dname in sorted(domains, key=lambda d: min(fog_names.index(f) for f in domains[d])):
+        members = []
+        for f in domains[dname]:
+            members.append(f)
+            members += [n["name"] for n in nodes if n["tier"] == "edge" and n["parent"] == f]
+        result[dname] = {"fogs": domains[dname], "nodes": members}
+    for n in nodes:
+        if n["tier"] == "fog":
+            n["domain"] = owner[n["name"]]
+        elif n["tier"] == "edge":
+            n["domain"] = owner[n["parent"]]
+    return result
+
+
+def _qos(raw, where):
+    if raw is None:
+        _fail(f"{where}: missing (kind: simple with slo_ms, or kind: composite with terms)")
+    _keys(raw, where, ("kind", "slo_ms", "terms"), required=("kind",))
+    kind = raw["kind"]
+    if kind == "simple":
+        _keys(raw, where, ("kind", "slo_ms"), required=("slo_ms",))
+        return {"kind": "simple", "slo_ms": _number(raw["slo_ms"], f"{where}.slo_ms")}
+    if kind == "composite":
+        _keys(raw, where, ("kind", "terms"), required=("terms",))
+        terms = raw["terms"]
+        if not isinstance(terms, list) or not terms:
+            _fail(f"{where}.terms: expected a non-empty list")
+        out, seen = [], set()
+        for i, t in enumerate(terms):
+            tw = f"{where}.terms[{i}]"
+            _keys(t, tw, ("metric", "slo_ms", "weight"), required=("metric", "weight"))
+            if t["metric"] not in QOS_TERMS:
+                _fail(f"{tw}.metric: must be one of {', '.join(QOS_TERMS)} (got '{t['metric']}')")
+            if t["metric"] in seen:
+                _fail(f"{tw}.metric: '{t['metric']}' appears twice")
+            seen.add(t["metric"])
+            term = {"metric": t["metric"], "weight": _number(t["weight"], f"{tw}.weight")}
+            if t["metric"] == "latency":
+                if "slo_ms" not in t:
+                    _fail(f"{tw}: the latency term needs slo_ms")
+                term["slo_ms"] = _number(t["slo_ms"], f"{tw}.slo_ms")
+            elif "slo_ms" in t:
+                _fail(f"{tw}: slo_ms only applies to the latency term")
+            out.append(term)
+        total = sum(t["weight"] for t in out)
+        for t in out:                     # weights normalised to sum 1
+            t["weight"] = t["weight"] / total
+        return {"kind": "composite", "terms": out}
+    _fail(f"{where}.kind: must be 'simple' or 'composite' (got '{kind}')")
+
+
+def _load(raw, where, repo):
+    raw = {} if raw is None else raw
+    _keys(raw, where, ("profile", "seed", "scale"))
+    load = dict(DEFAULT_LOAD, **raw)
+    if not isinstance(load["profile"], str) or not (repo / "loadgen" / "profiles" / f"{load['profile']}.json").is_file():
+        _fail(f"{where}.profile: loadgen/profiles/{load['profile']}.json not found")
+    _int(load["seed"], f"{where}.seed", 0)
+    load["scale"] = float(_number(load["scale"], f"{where}.scale"))
+    return load
+
+
+def _apps(raw, domains, repo):
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        _fail("apps: expected a list")
+    apps, names = [], set()
+    for i, a in enumerate(raw):
+        where = f"apps[{i}]"
+        _keys(a, where, ("name", "type", "domain", "spec", "qos", "load", "params"),
+              required=("name", "type", "domain", "qos"))
+        name = _name(a["name"], f"{where}.name", max_len=59)   # namespace app-<name> <= 63
+        where = f"apps.{name}"
+        if name in names:
+            _fail(f"{where}: duplicate app name")
+        names.add(name)
+        if a["type"] not in APP_TYPES:
+            _fail(f"{where}.type: must be one of {', '.join(APP_TYPES)} (got '{a['type']}')")
+        if a["domain"] not in domains:
+            _fail(f"{where}.domain: unknown domain '{a['domain']}' (domains: {', '.join(domains)})")
+        params = a.get("params") or {}
+        if not isinstance(params, dict):
+            _fail(f"{where}.params: expected a mapping")
+        apps.append({
+            "name": name,
+            "type": a["type"],
+            "domain": a["domain"],
+            "namespace": f"app-{name}",
+            "spec": a.get("spec"),
+            "qos": _qos(a["qos"], f"{where}.qos"),
+            "load": _load(a.get("load"), f"{where}.load", repo),
+            "params": params,
+        })
+    return apps
+
+
+def _agents(raw, repo):
+    raw = {} if raw is None else raw
+    _keys(raw, "agents", ("policy", "params", "cloud_agent"))
+    policy = raw.get("policy", "passive")
+    if policy != "passive" and not (isinstance(policy, str) and (repo / "agent" / "policies" / f"{policy}.py").is_file()):
+        _fail(f"agents.policy: 'passive' or a file in agent/policies/ (agent/policies/{policy}.py not found)")
+    params = raw.get("params") or {}
+    if not isinstance(params, dict):
+        _fail("agents.params: expected a mapping")
+    cloud_agent = raw.get("cloud_agent", True)
+    if not isinstance(cloud_agent, bool):
+        _fail("agents.cloud_agent: expected true or false")
+    return {"policy": policy, "params": params, "cloud_agent": cloud_agent}
+
+
+def resolve(raw, path, repo=topology.REPO):
+    """Validate a parsed scenario (dict) and return the resolved plain-dict form."""
+    _keys(raw, "scenario", ("name", "topology", "domains", "apps", "agents", "arms", "seeds"),
+          required=("name", "topology"))
+    name = _name(raw["name"], "name", max_len=40)
+    fogs, clouds, budget = _topology(raw["topology"])
+    nodes = _nodes(fogs, clouds)
+
+    workers = len(nodes)
+    if not 2 <= workers <= 16:
+        _fail(f"topology: {workers} workers; the cluster needs between 2 and 16 "
+              "(tc prio supports at most 16 bands, one per peer)")
+    profiles = topology.tier_profiles()
+    ram = sum(profiles[n["tier"]]["memory_mb"] for n in nodes)
+    if ram > budget:
+        _fail(f"topology: worker memory ceilings add up to {ram} MB, above ram_budget_mb ({budget} MB); "
+              "remove nodes or raise topology.ram_budget_mb")
+
+    domains = _domains(raw.get("domains"), [f for f, _ in fogs], nodes)
+    apps = _apps(raw.get("apps"), domains, repo)
+    agents = _agents(raw.get("agents"), repo)
+
+    arms = raw.get("arms", ["reactive"])
+    if not isinstance(arms, list) or not arms:
+        _fail("arms: expected a non-empty list (none, reactive)")
+    for a in arms:
+        if a not in ARMS:
+            _fail(f"arms: unknown arm '{a}' (available: {', '.join(ARMS)}; proactive arrives in v0.8)")
+    if len(set(arms)) != len(arms):
+        _fail("arms: duplicate arm")
+    seeds = raw.get("seeds", [1])
+    if not isinstance(seeds, list) or not seeds:
+        _fail("seeds: expected a non-empty list of integers")
+    for s in seeds:
+        _int(s, "seeds", 0)
+    if len(set(seeds)) != len(seeds):
+        _fail("seeds: duplicate seed")
+
+    return {
+        "name": name,
+        "topology": {"ram_budget_mb": budget},
+        "nodes": nodes,
+        "domains": domains,
+        "clouds": [n["name"] for n in nodes if n["tier"] == "cloud"],
+        "apps": apps,
+        "agents": agents,
+        "arms": list(arms),
+        "seeds": list(seeds),
+        "path": os.path.abspath(path),
+    }
+
+
+def load(path):
+    """Parse and validate a scenario file. Raises ScenarioError."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = yaml.safe_load(f)
+    except OSError as e:
+        raise ScenarioError(f"cannot read {path}: {e.strerror}") from None
+    except yaml.YAMLError as e:
+        raise ScenarioError(f"{path} is not valid YAML: {e}") from None
+    if raw is None:
+        raise ScenarioError(f"{path} is empty")
+    return resolve(raw, path)
