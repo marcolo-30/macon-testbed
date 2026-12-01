@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-ml.txt
 # (AGENT_CONFIG_DIR: the host's agent/ dir in compose, a ConfigMap in a pod) so
 # they can be hot-reloaded without rebuilding. A policies/ dir inside
 # AGENT_CONFIG_DIR (compose) takes precedence over the bundled one.
-COPY agent.py agentconf.py backends.py cnp.py narrate.py predict_features.py predict_tree.py ./
+COPY agent.py agentconf.py backends.py cnp.py narrate.py placement_cost.py predict_features.py predict_tree.py ./
 COPY policies/ ./policies/
 
 # Unprivileged by default (a pod can also run it with readOnlyRootFilesystem).

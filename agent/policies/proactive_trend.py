@@ -9,9 +9,15 @@
 #        qos_min + rearm_margin (hysteresis: one trend, one action).
 #        Fallback: the reactive rule of qos_threshold (QoS < qos_min for `sustain`
 #        cycles) still applies when reactive_fallback is true.
-# What / where / back home: exactly qos_cnp (and so qos_threshold without Contract
-#        Net peers). Only the WHEN changes. Subclasses (proactive_tree) override
-#        predict().
+# What / where: exactly qos_cnp (and so qos_threshold without Contract Net peers).
+# Back home: by cost (return_mode "cost", qos_threshold): the component returns
+#        only when the expected cost at home, migration included, is lower than
+#        staying; otherwise a proactive move is undone just before the burst it
+#        anticipated. Subclasses (proactive_tree) override predict() and
+#        breach_prob().
+# Re-arming: after acting, the predictor is disarmed until its alarm clears
+#        (one alarm, one move), and re-armed whenever the watched component
+#        changes node (the old alarm was about the old placement).
 # Params: those of qos_cnp, plus window_s (30), ahead_s (60), confirm (1),
 #        min_points (5), rearm_margin (0.05), reactive_fallback (true), component
 #        (the migrable component whose node is watched; default: the first one).
@@ -33,7 +39,8 @@ _spec.loader.exec_module(_base)
 class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
                 "window_s": 30, "ahead_s": 60, "confirm": 1, "min_points": 5,
-                "rearm_margin": 0.05, "reactive_fallback": True, "component": None}
+                "rearm_margin": 0.05, "reactive_fallback": True, "component": None,
+                "return_mode": "cost"}
     KIND = "trend"
 
     def __init__(self, agent):
@@ -42,6 +49,7 @@ class CustomPolicy(_base.CustomPolicy):
         self.streak = 0           # consecutive cycles the predictor fired
         self.armed = True
         self.last_prediction = None
+        self.watched_node = None
 
     def watched(self):
         comp = self.param("component")
@@ -52,6 +60,9 @@ class CustomPolicy(_base.CustomPolicy):
     def observe(self):
         comp = self.watched()
         node = self.agent.placement.get(comp)
+        if self.watched_node is not None and node != self.watched_node:
+            self.armed, self.streak = True, 0     # new placement: the old alarm no longer applies
+        self.watched_node = node
         sample = pf.sample_from_knowledge(self.agent.knowledge, comp, node, self.capacity(node))
         self.history.add(time.monotonic(), sample)
 

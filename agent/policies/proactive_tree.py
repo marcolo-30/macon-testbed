@@ -16,6 +16,7 @@
 import importlib.util
 import os
 
+import predict_features as pf
 from predict_tree import load_model
 
 _spec = importlib.util.spec_from_file_location(
@@ -56,3 +57,18 @@ class CustomPolicy(_base.CustomPolicy):
         clear = p < float(self.param("rearm_p"))
         text = f"P(breach within {self.model.horizon_s:g} s) = {p:.2f} [{'; '.join(path)}]"
         return fire, clear, text
+
+    def breach_prob(self, comp, node, here):
+        """The model's P(breach) as if comp ran on node: same load, that node's
+        capacity and other CPU (load_ratio, cpu_util, cpu_sat_s recomputed)."""
+        feats = pf.compute(self.history)
+        if feats is None or self.model is None:
+            return super().breach_prob(comp, node, here)
+        if node != here:
+            cap = self.capacity(node)
+            other = max(0.0, self.cpu(node))                      # comp does not run there
+            offered = feats["offered_now_cores"]
+            feats = dict(feats, load_ratio=offered / cap, cpu_util=(other + offered) / cap)
+            if feats["cpu_util"] < 0.95:
+                feats["cpu_sat_s"] = 0.0
+        return self.model.predict_proba(feats)

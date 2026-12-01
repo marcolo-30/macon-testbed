@@ -8,9 +8,16 @@
 #        fit = min(1, free CPU / estimated demand). The demand is the CPU of the
 #        component's node scaled by its stage growth (a saturated node hides the
 #        real demand). Moves only if the best score beats staying by `margin`.
-# Back:  a component away from home returns when QoS >= return_qos for
-#        `return_sustain` cycles and the CPU of its node fits in
-#        return_util_max * home capacity.
+# Back:  return_mode "rule" (default): a component away from home returns when
+#        QoS >= return_qos for `return_sustain` cycles and the CPU of its node fits
+#        in return_util_max * home capacity.
+#        return_mode "cost": it returns when the expected cost over cost_horizon_s
+#        is lower at home, migration included (agent/placement_cost.py):
+#          cost(node) = w_res * tier_cost * cores * T + w_slo * P(breach at node) * T
+#          go home if cost(home) + w_mig + w_slo * downtime_s + cost_margin < cost(here)
+#        P(breach at node) = 1 if the demand does not fit in the node's free CPU
+#        (subclasses predict it: proactive_tree uses its model). Units are those of
+#        experiments/cost.json (seconds of SLO violation).
 # Anti-flapping: min_dwell_s after a move of that component.
 # Subclasses that only change *when* override trigger() (e.g. proactive_trend.py).
 #
@@ -20,6 +27,8 @@
 # App (app conf): components with deployment, migrable, tiers, peers.
 import time
 
+import placement_cost
+
 
 class CustomPolicy(Policy):
     DEFAULTS = {
@@ -28,6 +37,8 @@ class CustomPolicy(Policy):
         "capacity_cores": {"rpi": 1.0, "gateway": 2.0, "vm": 4.0},
         "tier_cost": {"edge": 1.0, "fog": 2.0, "cloud": 4.0},
         "w_rtt": 0.2, "w_cost": 0.25, "margin": 0.05, "max_growth": 3.0,
+        "return_mode": "rule", "cost_horizon_s": 120.0, "w_slo": 1.0, "w_mig": 10.0,
+        "w_res": 0.01, "downtime_s": 5.0, "cost_margin": 0.0,
     }
 
     def __init__(self, agent):
@@ -116,7 +127,24 @@ class CustomPolicy(Policy):
             return True
 
         # Back home
-        if self.param("return") and self.healthy >= int(self.param("return_sustain")):
+        if self.param("return") and self.param("return_mode") == "cost":
+            if qos >= float(self.param("qos_min")):
+                for c in self.migrable():
+                    here, home = placement.get(c), self.home.get(c)
+                    if not (here and home and here != home and dwell_ok(c)):
+                        continue
+                    go, d = self.return_by_cost(c, here, home)
+                    if go and self.home_has_room(c, home, here):
+                        self.healthy = 0
+                        self.next_component, self.next_node = c, home
+                        self.summary = (f"staying on {here} would cost {d['stay']:.1f} over the next "
+                                        f"{d['horizon_s']:g} s, going back to {home} {d['home']:.1f} "
+                                        f"(migration included): it goes back home")
+                        self.why = (f"cost: stay {d['stay']:.2f} (P breach {d['p_here']:.2f}) vs home "
+                                    f"{d['home']:.2f} (P breach {d['p_home']:.2f}, move {d['move']:.2f}), "
+                                    f"{d['cores']:.2f} cores, T {d['horizon_s']:g} s")
+                        return True
+        elif self.param("return") and self.healthy >= int(self.param("return_sustain")):
             for c in self.migrable():
                 here, home = placement.get(c), self.home.get(c)
                 if here and home and here != home and dwell_ok(c):
@@ -144,6 +172,39 @@ class CustomPolicy(Policy):
     def home_has_room(self, comp, home, here):
         """Extra check before going home (subclasses: e.g. home lent to another agent)."""
         return True
+
+    # --- cost of a placement (return_mode "cost") ----------------------------
+    def component_cores(self, comp, here):
+        """CPU the component uses now (own_cpu_cores metric, else its node's CPU)."""
+        own = self.k("own_cpu_cores")
+        return max(0.1, float(own) if own is not None else self.cpu(here))
+
+    def demand_cores(self, comp, here):
+        """CPU the component will need: the offered load when the app reports it."""
+        offered = self.k("offered_cores")
+        return max(0.1, float(offered)) if offered else self.component_cores(comp, here)
+
+    def breach_prob(self, comp, node, here):
+        """P(QoS breach if comp runs on node). Here: does the demand fit in the free
+        CPU of node (its CPU minus the component's own when it already runs there)?"""
+        used = self.cpu(node) - (self.component_cores(comp, here) if node == here else 0.0)
+        free = self.capacity(node) - max(0.0, used)
+        return 1.0 if self.demand_cores(comp, here) > free else 0.0
+
+    def tier_price(self, node):
+        tier = self.agent.nodes.get(node, {}).get("tier")
+        return float(self.param("tier_cost").get(tier, 1.0))
+
+    def return_by_cost(self, comp, here, home):
+        cores = self.component_cores(comp, here)
+        w = {k: float(self.param(k)) for k in ("w_slo", "w_mig", "w_res", "downtime_s", "cost_margin")}
+        d = placement_cost.compare(
+            here={"price": self.tier_price(here), "p_breach": self.breach_prob(comp, here, here)},
+            home={"price": self.tier_price(home), "p_breach": self.breach_prob(comp, home, here)},
+            cores=cores, horizon_s=float(self.param("cost_horizon_s")), **w)
+        print(f"[Analyze] {comp} on {here}: stay {d['stay']:.2f} vs home {home} {d['home']:.2f} "
+              f"-> {'go home' if d['go'] else 'stay'}")
+        return d["go"], d
 
     # --- what ----------------------------------------------------------------
     def pick_component(self, stages):
