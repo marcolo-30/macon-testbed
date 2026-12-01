@@ -14,7 +14,8 @@
 #   between two CFPs, so a failed negotiation is not retried every cycle),
 #   demand_headroom (1.1), lend_home (True) and local_min_fit (0.8: a node of my own
 #   site is a candidate only if its free CPU covers 80% of the demand). Demand = offered_cores metric
-#   (arrivals/s x CPU s per study) x headroom when available. The CFP state size is the component's
+#   (arrivals/s x CPU s per study, peak of the last 5 min so a pause in an on/off
+#   load does not make a small node look big enough) x headroom when available. The CFP state size is the component's
 #   "state_mib" in the app conf (optional).
 import importlib.util
 import os
