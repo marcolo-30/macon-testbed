@@ -17,7 +17,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 
 ## Project status
 
-**Current version:** `v0.5.0` (2026-12-01)
+**Current version:** `v0.6.0` (2026-12-01)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -27,7 +27,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.3.1` | Configurable hierarchical topology (fog groups, edges per fog), one-command `stack-up`/`stack-down`/`status`, `make verify` | Done |
 | `v0.4.0` | MACON agent (MAPE-K, hot-swappable policies, migration by nodeSelector), reproducible experiments (`make experiment`, load profiles with seeds, cost J, figures, paired comparison) | Done |
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
-| `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Planned |
+| `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application | Planned |
 | `v0.8.0` | Proactive policy (trend and decision tree) compared with no agent and the reactive agent | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
@@ -276,6 +276,31 @@ Result, no agent against `qos_threshold`, profile `onoff-long`, seeds 1-10, pair
 | End-to-end p95 (s) | 55 | **43** | 0.010 |
 
 The agent was better in 9 of 10 seeds, with 3.5 migrations per run (24 MiB of state moved, 3.2 s until ready) and no study lost.
+
+### Multi-agent coordination (v0.6.0)
+
+Two hospitals share the continuum, each with its own pipeline and its own agent; cloud-1 is shared and has a monitor-only agent:
+
+| Site | Namespace | Nodes it manages and offers | Agent |
+|---|---|---|---|
+| Hospital A | `hosp-a` | fog-1, edge-1, edge-2 | `agent-a` |
+| Hospital B | `hosp-b` | fog-2, edge-3, edge-4 | `agent-b` |
+| Cloud | - | cloud-1 | `agent-cloud` (no app; only answers requests) |
+
+An agent first looks for a node in its own site. If none fits, it negotiates with the others using FIPA Contract Net over XMPP (`agent/cnp.py`, policy `qos_cnp`; protocol in [`agent/README.md`](agent/README.md)): it asks for a node, the peers offer one or refuse, it accepts the best offer, moves the component and confirms; the host keeps the node reserved until the component leaves. The negotiation runs in the Plan phase of the requester's MAPE loop; answering requests is a separate behaviour.
+
+```bash
+SITE=a scripts/onco-up.sh; SITE=b ANALYSIS_CPU_S=6 scripts/onco-up.sh
+kubectl apply -f k8s/apps/hosp-a-services.yaml     # other services of hospital A on fog-1
+MAS_COORD=1 CNP_MIN_FIT=0.5 make mas-up RUN=mas001 POLICY=qos_cnp
+SITE=b PROFILE=onoff-long SEED=1 RUN=mas001-b scripts/onco-load.sh &
+SITE=a PROFILE=onoff-long SEED=1 RUN=mas001-a scripts/onco-load.sh
+make mas-stop
+```
+
+Grafana dashboard `Continuum / MAS (multi-agent)`: a table of migrations (what moved, from where to where, and why), a table of the messages between agents (who said what to whom), message and negotiation counts, QoS per hospital, node CPU and placement. The agents' events (`results/*/events.jsonl`) reach it through Grafana Alloy and Loki, with a plain-language sentence for each one (`agent/narrate.py`).
+
+In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml` (generated from a scenario in v0.7.0).
 
 ## 5. Troubleshooting
 
