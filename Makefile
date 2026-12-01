@@ -69,13 +69,13 @@ mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas
 
 mas-up: mas-prepare  ## Start agent-a and agent-b: make mas-up [RUN=mas001] (events in results/<RUN>-a, -b)
 	@RUN_ID=$${RUN:-mas-$$(date -u +%Y%m%d-%H%M%S)}; echo "RUN_ID=$$RUN_ID"; \
-	RUN_ID=$$RUN_ID docker compose --profile mas up -d --build --force-recreate agent-a agent-b
+	RUN_ID=$$RUN_ID docker compose --profile mas up -d --build --force-recreate agent-a agent-b agent-cloud
 
 mas-logs:      ## Follow both MAS agent logs (Ctrl+C stops the log, not the agents)
-	docker compose --profile mas logs -f --tail=50 agent-a agent-b
+	docker compose --profile mas logs -f --tail=50 agent-a agent-b agent-cloud
 
 mas-stop:      ## Stop agent-a and agent-b
-	docker compose --profile mas stop agent-a agent-b
+	docker compose --profile mas stop agent-a agent-b agent-cloud
 
 mas-clean: mas-stop  ## Stop the MAS agents and remove their RBAC, kubeconfigs and policy-a/b.conf
 	./scripts/mas-agents.sh delete

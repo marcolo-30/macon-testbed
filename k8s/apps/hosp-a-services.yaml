@@ -1,0 +1,23 @@
+# Other clinical services of hospital A on its fog server (RIS, PACS viewer, ...),
+# modelled as a constant CPU load on fog-1 (limit 0.8 core). Not migrable, not
+# managed by any agent. With it, fog-1 has less room than fog-2 for `analysis`,
+# so moving analysis to hospital B's fog can pay off (MAS scenario, v0.7).
+#   kubectl apply -f k8s/apps/hosp-a-services.yaml     (after SITE=a scripts/onco-up.sh)
+#   kubectl delete -f k8s/apps/hosp-a-services.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hospital-services, namespace: hosp-a, labels: { app: hospital-services, site: a } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hospital-services } }
+  template:
+    metadata: { labels: { app: hospital-services, site: a } }
+    spec:
+      nodeSelector: { continuum/name: fog-1 }
+      containers:
+        - name: services
+          image: onco-pipeline:dev          # same local image; only Python is needed
+          imagePullPolicy: Never
+          command: ["python", "-c", "while True: pass"]
+          resources:
+            limits: { cpu: 800m, memory: 64Mi }

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# MAS experiment, arm 1 (independent agents): prepare agent-a and agent-b.
+# MAS experiment: prepare agent-a, agent-b (one per hospital site) and agent-cloud.
+# agent-cloud manages no app: it monitors cloud-1 (and offers it with Contract Net on);
+# its policy is always passive, so its Analyze/Plan/Execute do nothing.
 # For each site s in "a b" (namespace hosp-s, created by the site deployment):
 #   - applies k8s/apps/macon-agent-rbac-hosp-s.yaml (least-privilege ServiceAccount)
 #   - writes workloads/.generated/kubeconfig-macon-agent-s.yaml (never printed)
@@ -27,6 +29,9 @@ if [ "${1:-}" = "delete" ]; then
     rm -f "workloads/.generated/kubeconfig-macon-agent-$s.yaml" "agent/policy-$s.conf"
     echo "site $s: agent RBAC, kubeconfig and policy-$s.conf removed"
   done
+  k delete -f k8s/apps/macon-agent-rbac-cloud.yaml --ignore-not-found >/dev/null 2>&1 || true
+  rm -f workloads/.generated/kubeconfig-macon-agent-cloud.yaml agent/policy-cloud.conf
+  echo "cloud: agent RBAC, kubeconfig and policy-cloud.conf removed"
   exit 0
 fi
 
@@ -66,4 +71,12 @@ for s in $SITES; do
   printf '%s\n' "$CONF" > "agent/policy-$s.conf"
   echo "agent/policy-$s.conf: $CONF"
 done
-echo "READY: start the agents with 'make mas-up'"
+user=${AGENT_CLOUD_USER:-agent_cloud}
+echo "--- cloud (namespace macon-cloud, JID $user@$D, monitor only)"
+k apply -f k8s/apps/macon-agent-rbac-cloud.yaml >/dev/null
+./scripts/agent-kubeconfig.sh "$ADMIN" workloads/.generated/kubeconfig-macon-agent-cloud.yaml macon-cloud
+docker compose exec -T ejabberd ejabberdctl register "$user" "$D" "${AGENT_CLOUD_PASSWORD:-change-me}" 2>&1 |
+  grep -v "already registered" || true
+printf '%s\n' '{"policy": "", "params": {}}' > agent/policy-cloud.conf
+echo "agent/policy-cloud.conf: passive"
+echo "READY: start the agents with 'make mas-up' (MAS_COORD=1 for Contract Net)"

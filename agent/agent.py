@@ -302,22 +302,23 @@ class MonitorBehaviour(PeriodicBehaviour):
             if any(k and k not in agent.k8s_to_logical for k in placement.values()):
                 await loop.run_in_executor(None, agent.refresh_inventory)
             agent.placement = {c: agent.k8s_to_logical.get(k, k) for c, k in placement.items() if k}
-            agent.current_node = agent.placement.get(agent.primary, "unknown")
+            agent.current_node = (agent.placement.get(agent.primary, "unknown") if agent.components
+                                  else agent.agent_node or "none")
         except Exception as e:
             print(f"[Monitor] ❌ Error leyendo el pod: {e!r}")
             return
 
         await self.fetch_metrics()
         shown = {k: fmt(v) for k, v in agent.knowledge.items() if k != "target_node"}
-        where = agent.current_node if len(agent.components) == 1 else agent.placement
+        where = (agent.current_node if len(agent.components) <= 1 else agent.placement)
         print(f"[Monitor] node={where} | {shown}")
 
 
 class AnalyzeBehaviour(PeriodicBehaviour):
     async def run(self):
         agent = self.agent
-        if agent.migration_in_flight or agent.current_node == "unknown":
-            return
+        if agent.migration_in_flight or agent.current_node == "unknown" or not agent.components:
+            return                       # no app to manage: Analyze (and so Plan/Execute) is null
         try:
             if agent.policy.should_migrate():
                 agent.migration_in_flight = True
@@ -533,8 +534,11 @@ class ClusterAgent(spade.agent.Agent):
         # app.conf (optional): the application's components. Without it, one
         # component from APP_DEPLOYMENT / APP_LABEL_SELECTOR (qos-app).
         self.components = self.load_components(os.path.join(config_dir, env("APP_CONF") or "app.conf"))
+        # No components (e.g. the cloud agent): monitor-only, Analyze/Plan/Execute do nothing.
         self.primary = next((c for c, s in self.components.items() if s.get("migrable", True)),
-                            next(iter(self.components)))
+                            next(iter(self.components), None))
+        # Node this agent answers for when it manages no app (AGENT_NODE, e.g. cloud-1).
+        self.agent_node = env("AGENT_NODE", "")
         self.placement = {}
         self.target_component = self.primary
         self.policy = PassivePolicy(self)

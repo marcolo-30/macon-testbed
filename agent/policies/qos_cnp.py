@@ -10,10 +10,14 @@
 # Participant: my nodes are not offered while my QoS is below qos_min, while I am
 #   migrating, or while one of my components is away from that node (it must be
 #   able to come back).
-# Params: those of qos_threshold. The CFP state size is the component's
+# Params: those of qos_threshold, plus cfp_backoff_s (default 30: minimum time
+#   between two CFPs, so a failed negotiation is not retried every cycle),
+#   demand_headroom (1.1) and lend_home (True). Demand = offered_cores metric
+#   (arrivals/s x CPU s per study) x headroom when available. The CFP state size is the component's
 #   "state_mib" in the app conf (optional).
 import importlib.util
 import os
+import time
 
 import cnp
 
@@ -25,10 +29,15 @@ _spec.loader.exec_module(_base)
 
 
 class CustomPolicy(_base.CustomPolicy):
+    DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
+                "cfp_backoff_s": 30.0,      # min time between CFPs
+                "demand_headroom": 1.1,     # offered_cores x this = demand sent in the CFP
+                "lend_home": True}          # offer my home node while my component is away
 
     def __init__(self, agent):
         super().__init__(agent)
         self.request = None       # CFP request for the next negotiation
+        self.last_cfp = float("-inf")
 
     # --- my site -------------------------------------------------------------
     def site(self):
@@ -52,7 +61,7 @@ class CustomPolicy(_base.CustomPolicy):
         tiers = spec.get("tiers")
         peers = [self.agent.placement.get(p) for p in spec.get("peers", [])]
         peers = [p for p in peers if p]
-        demand = max(0.1, self.cpu(here) * growth)
+        demand = self.demand(here, growth)
         weights = self.weights()
 
         def score(node, free):
@@ -60,7 +69,7 @@ class CustomPolicy(_base.CustomPolicy):
             tier = self.agent.nodes.get(node, {}).get("tier")
             return cnp.score(min(1.0, free / demand), mean_rtt, tier, weights)
 
-        stay = score(here, self.capacity(here))             # stay: all its node's CPU
+        stay = score(here, self.stay_free(here))            # stay: its node minus the rest
         min_score = round(stay + float(self.param("margin")), 3)
         scores = {here: stay}
         for node in self.site():
@@ -73,6 +82,11 @@ class CustomPolicy(_base.CustomPolicy):
             return best, scores
 
         if self.agent.cnp and self.agent.cnp.peers:          # nothing fits in my site
+            wait = float(self.param("cfp_backoff_s")) - (time.monotonic() - self.last_cfp)
+            if wait > 0:                                     # do not flood the peers
+                scores[cnp.REMOTE] = f"CFP backoff, next in {wait:.0f} s"
+                return None, scores
+            self.last_cfp = time.monotonic()
             self.request = {"component": comp, "demand_cores": round(demand, 3),
                             "state_mib": spec.get("state_mib"), "tiers": tiers,
                             "origin": here, "peer_nodes": peers,
@@ -85,9 +99,28 @@ class CustomPolicy(_base.CustomPolicy):
     def cnp_request(self, component):
         return self.request
 
+    def demand(self, here, growth):
+        """Cores the component needs. With offered_cores (arrival rate x CPU per
+        study, from the app) that is the real offered load; otherwise the node CPU
+        scaled by stage growth (qos_threshold), which overestimates when saturated."""
+        offered = self.k("offered_cores")
+        if offered:
+            return max(0.1, float(offered) * float(self.param("demand_headroom")))
+        return max(0.1, self.cpu(here) * growth)
+
+    def stay_free(self, here):
+        """Cores the component can use if it stays: the node's capacity minus what
+        everything else on it uses (own_cpu_cores = the component's pod CPU)."""
+        own = self.k("own_cpu_cores")
+        if own is None:
+            return self.capacity(here)                    # qos_threshold behaviour
+        return max(0.0, self.capacity(here) - max(0.0, self.cpu(here) - float(own)))
+
     def can_offer(self, node):
-        if self.below > 0 or self.agent.migration_in_flight:
+        if self.agent.migration_in_flight:
             return False
         placement = self.agent.placement
-        return not any(self.home.get(c) == node and placement.get(c) != node
-                       for c in self.migrable())
+        away = any(self.home.get(c) == node and placement.get(c) != node for c in self.migrable())
+        if away:                           # my component left this node (e.g. to the cloud):
+            return bool(self.param("lend_home"))   # lend it; it returns only when there is room
+        return self.below == 0             # my component is here: keep it while my QoS is low

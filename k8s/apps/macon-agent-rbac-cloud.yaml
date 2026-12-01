@@ -1,0 +1,34 @@
+# Least-privilege identity for the MACON cloud agent (MAS experiment).
+# It manages no application: it only reads the node inventory (continuum/* labels)
+# to monitor cloud-1 and, with Contract Net on, offer its capacity to the site agents.
+# Applied by scripts/mas-agents.sh, which writes
+# workloads/.generated/kubeconfig-macon-agent-cloud.yaml.
+apiVersion: v1
+kind: Namespace
+metadata: { name: macon-cloud }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: macon-agent, namespace: macon-cloud }
+---
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: macon-agent-token
+  namespace: macon-cloud
+  annotations: { kubernetes.io/service-account.name: macon-agent }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: macon-agent-cloud-nodes }
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: macon-agent-cloud-nodes }
+subjects: [{ kind: ServiceAccount, name: macon-agent, namespace: macon-cloud }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: macon-agent-cloud-nodes }

@@ -10,10 +10,14 @@ site=<site> appended to OTEL_RESOURCE_ATTRIBUTES, so every onco_* series in
 Prometheus carries the label `site` (resource_to_telemetry_conversion).
 Aborts if the manifest no longer has the expected text.
 """
+import os
 import sys
 
-SITES = {"a": {"edge": "edge-1", "fog": "fog-1"},
-         "b": {"edge": "edge-3", "fog": "fog-2"}}
+# Site b runs a lighter analysis (2 s of CPU per study instead of 6): its fog has
+# spare capacity to offer, so hospital a can negotiate for fog-2 as well as cloud-1.
+# ANALYSIS_CPU_S in the environment overrides the per-site value.
+SITES = {"a": {"edge": "edge-1", "fog": "fog-1", "cpu_s": "6"},
+         "b": {"edge": "edge-3", "fog": "fog-2", "cpu_s": "2"}}
 
 
 def main():
@@ -38,6 +42,9 @@ def main():
     sub("part-of: onco }", f"part-of: onco, site: {site} }}", 12)
     sub("continuum/name: edge-1 }", f"continuum/name: {SITES[site]['edge']} }}", 1)
     sub("continuum/name: fog-1 }", f"continuum/name: {SITES[site]['fog']} }}", 4)
+    cpu_s = os.environ.get("ANALYSIS_CPU_S") or SITES[site]["cpu_s"]
+    float(cpu_s)                                    # must be a number
+    sub('{ name: ANALYSIS_CPU_S, value: "6" }', f'{{ name: ANALYSIS_CPU_S, value: "{cpu_s}" }}', 1)
     sub('"k8s.node.name=$(K8S_NODE_NAME)"', f'"k8s.node.name=$(K8S_NODE_NAME),site={site}"', 5)
     if "namespace: apps" in text or ("fog-1 }" in text and site != "a"):
         sys.exit("ABORTED: leftover single-site text")

@@ -115,10 +115,12 @@ services:
       ejabberd:
         condition: service_healthy
 
-  # MAS experiment, arm 1: two independent MACON agents (no coordination), one
-  # per site (namespace hosp-a / hosp-b), each with its own JID, kubeconfig and
-  # app/metrics/policy conf. `make mas-up` prepares them (scripts/mas-agents.sh)
-  # and starts them with RUN_ID=<run>: events in results/<run>-a and <run>-b.
+  # MAS experiment: one MACON agent per hospital site (namespace hosp-a / hosp-b,
+  # own JID, kubeconfig and app/metrics/policy conf) plus agent-cloud (no app,
+  # monitors cloud-1). `make mas-up` prepares them (scripts/mas-agents.sh) and starts
+  # them with RUN_ID=<run>: events in results/<run>-a, -b and -cloud.
+  # MAS_COORD unset: independent agents (arm 1). MAS_COORD=1: Contract Net (arm 2),
+  # each agent offers its own site's nodes (OFFER_NODES) and asks its PEERS.
   agent-a:
     <<: *mas-agent
     environment:
@@ -132,6 +134,9 @@ services:
       METRICS_CONF: metrics-onco-a.conf
       POLICY_CONF: policy-a.conf           # written by scripts/mas-agents.sh
       KUBECONFIG: /kube/kubeconfig-macon-agent-a.yaml
+      PEERS: ${MAS_COORD:+agent_b@${XMPP_DOMAIN:-macon.local},agent_cloud@${XMPP_DOMAIN:-macon.local}}
+      OFFER_NODES: ${MAS_COORD:+edge-1,edge-2,fog-1}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
 
   agent-b:
     <<: *mas-agent
@@ -146,6 +151,28 @@ services:
       METRICS_CONF: metrics-onco-b.conf
       POLICY_CONF: policy-b.conf
       KUBECONFIG: /kube/kubeconfig-macon-agent-b.yaml
+      PEERS: ${MAS_COORD:+agent_a@${XMPP_DOMAIN:-macon.local},agent_cloud@${XMPP_DOMAIN:-macon.local}}
+      OFFER_NODES: ${MAS_COORD:+edge-3,edge-4,fog-2}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
+
+  # Cloud agent: no app, policy always passive (Analyze/Plan/Execute null).
+  # It monitors cloud-1; with MAS_COORD=1 it also answers CFPs for cloud-1.
+  agent-cloud:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_CLOUD_USER:-agent_cloud}
+      AGENT_PASSWORD: ${AGENT_CLOUD_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-cloud
+      RUN_ID: ${RUN_ID:-mas}-cloud
+      APP_NAMESPACE: macon-cloud
+      APP_CONF: app-cloud.conf
+      METRICS_CONF: metrics-cloud.conf
+      POLICY_CONF: policy-cloud.conf
+      KUBECONFIG: /kube/kubeconfig-macon-agent-cloud.yaml
+      AGENT_NODE: cloud-1
+      OFFER_NODES: ${MAS_COORD:+cloud-1}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
 
 volumes:
   ejabberd-db:
