@@ -185,3 +185,17 @@ plot:          ## QoS-over-time figure of a run -> results/<RUN>/qos.png + qos.p
 compare:       ## Paired comparison of two experiments (same seeds) -> results/compare-<A>-vs-<B>/: make compare A=c2-passive B=c2-thr-parent
 	@docker build -q -t macon-plot tools/plot >/dev/null
 	@docker run --rm --user $$(id -u):$$(id -g) -e A=$(A) -e B=$(B) -e SEED=$(SEED) -v $(CURDIR):/work macon-plot python scripts/compare-runs.py
+
+.PHONY: ml-dataset ml-train ml-test
+
+##@ Proactive policy (v0.8): breach predictor
+ML_RUNS ?= onco-n10-*-s*
+ML_H ?= 30
+ml-dataset:    ## Dataset from saved runs -> results/ml/onco-h<ML_H>.csv (read-only Prometheus, cached): make ml-dataset [ML_H=30] [ML_RUNS='onco-n10-*-s*']
+	@python3 ml/build_dataset.py --results results --runs '$(ML_RUNS)' --horizon $(ML_H)
+
+ml-train:      ## Tree + baselines, leave-one-run-out -> ml/models/onco-tree-h<ML_H>.json (pinned image): make ml-train [ML_H=30]
+	@./ml/train.sh results/ml/onco-h$(ML_H).csv
+
+ml-test:       ## Unit tests: features, tree evaluator, proactive policies (in the agent image)
+	@docker run --rm --network none --user $$(id -u):$$(id -g) -v $(CURDIR):/repo:ro -w /repo/agent --entrypoint python macon-agent:latest -m unittest tests.test_predict
