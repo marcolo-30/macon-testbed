@@ -344,11 +344,11 @@ class MonitorBehaviour(PeriodicBehaviour):
                 labels = cfg.get("node_label", "continuum_node")
                 labels = [labels] if isinstance(labels, str) else labels
                 agent.knowledge[name] = {
-                    "->".join(r["metric"][l] for l in labels): to_float(r["value"][1])
+                    "->".join(r["metric"][l] for l in labels): to_float(r["value"])
                     for r in results if all(r["metric"].get(l) for l in labels)
                 }
             else:
-                agent.knowledge[name] = to_float(results[0]["value"][1])
+                agent.knowledge[name] = to_float(results[0]["value"])
 
     async def run(self):
         agent = self.agent
