@@ -39,6 +39,7 @@ class CustomPolicy(Policy):
         self.healthy = 0
         self.next_component = self.next_node = None
         self.why = ""
+        self.summary = ""         # the reason in plain words (shown in Grafana)
 
     def param(self, name):
         return self.params.get(name, self.DEFAULTS[name])
@@ -101,6 +102,8 @@ class CustomPolicy(Policy):
                 print(f"[Plan] qos_threshold: {comp} moved less than min_dwell_s ago")
                 return False
             target, scores = self.pick_node(comp, growth)
+            self.summary = (f"app QoS {qos:.2f} stayed under {self.param('qos_min')} for "
+                            f"{self.param('sustain')} checks and {comp} is {growth:.1f}x slower than usual")
             self.why = (f"QoS {qos:.2f} < {self.param('qos_min')} for {self.param('sustain')} cycles; "
                         f"what: {comp} (stage {stages.get(comp, 0):.1f}s, x{growth:.1f} baseline); "
                         f"where: {scores}")
@@ -116,14 +119,20 @@ class CustomPolicy(Policy):
                 here, home = placement.get(c), self.home.get(c)
                 if here and home and here != home and dwell_ok(c):
                     limit = float(self.param("return_util_max")) * self.capacity(home)
-                    if self.cpu(here) < limit:
+                    if self.cpu(here) < limit and self.home_has_room(c, home, here):
                         self.healthy = 0
                         self.next_component, self.next_node = c, home
+                        self.summary = (f"app QoS is healthy again ({qos:.2f}) and {home} "
+                                        f"has room for {c}: it goes back home")
                         self.why = (f"QoS {qos:.2f} >= {self.param('return_qos')} for "
                                     f"{self.param('return_sustain')} cycles and {c} uses "
                                     f"{self.cpu(here):.2f} cores < {limit:.2f} at home ({home})")
                         return True
         return False
+
+    def home_has_room(self, comp, home, here):
+        """Extra check before going home (subclasses: e.g. home lent to another agent)."""
+        return True
 
     # --- what ----------------------------------------------------------------
     def pick_component(self, stages):

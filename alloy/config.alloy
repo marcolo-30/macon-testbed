@@ -1,0 +1,41 @@
+// Alloy: ships the MACON agents' events (results/<run>/events.jsonl) to Loki.
+// Labels: run_id, kind, agent (a, b, cloud: suffix of the MAS run_id) and run
+// (run_id without that suffix, the same for the three agents of one MAS run).
+// The event time (field "t") is the log timestamp, so old runs land at their time.
+local.file_match "events" {
+  path_targets = [{"__path__" = "/results/*/events.jsonl"}]
+  sync_period  = "10s"
+}
+
+loki.source.file "events" {
+  targets       = local.file_match.events.targets
+  forward_to    = [loki.process.events.receiver]
+  tail_from_end = false
+}
+
+loki.process "events" {
+  stage.json {
+    expressions = { t = "t", run_id = "run_id", kind = "kind" }
+  }
+  stage.timestamp {
+    source = "t"
+    format = "RFC3339Nano"
+  }
+  stage.regex {
+    expression = "^(?P<agent_run>.*?)(-(?P<agent>a|b|cloud))?$"
+    source     = "run_id"
+  }
+  stage.labels {
+    values = { run_id = "", kind = "", agent = "", run = "agent_run" }
+  }
+  stage.static_labels {
+    values = { job = "macon-events" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

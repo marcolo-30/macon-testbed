@@ -3,6 +3,8 @@
 
   RUN    run id (results/<RUN>/ must exist; events.jsonl from the agent)
   START  load start, ISO UTC;  END  load end + recovery, ISO UTC
+  SITE   optional, a|b (v0.7, two sites): only that site's onco_* series, and
+         the CPU of its fog (fog-2 for b) in column cpu_fog1 (name kept for plots)
 
 Series every 5 s: app QoS and its terms, end-to-end p95, arrivals and completions
 per minute, CPU of fog-1 and cloud-1, node of `analysis` (from the agent).
@@ -12,12 +14,22 @@ import csv
 import datetime as dt
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
 
 PROM = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
 STEP = 5
+SITE = os.environ.get("SITE", "")
+FOG = {"": "fog-1", "a": "fog-1", "b": "fog-2"}
+
+
+def site(expr):
+    """Add site="<SITE>" to every onco_* selector (no change when SITE is unset)."""
+    if not SITE:
+        return expr
+    return re.sub(r"\b(onco_\w+)(\{?)", lambda m: f'{m[1]}{{site="{SITE}"' + ("," if m[2] else "}"), expr)
 
 
 def ts(text):
@@ -26,12 +38,12 @@ def ts(text):
 
 def query_range(expr, start, end):
     u = f"{PROM}/api/v1/query_range?" + urllib.parse.urlencode(
-        {"query": expr, "start": start, "end": end, "step": STEP})
+        {"query": site(expr), "start": start, "end": end, "step": STEP})
     return json.load(urllib.request.urlopen(u, timeout=30))["data"]["result"]
 
 
 def query(expr, at):
-    u = f"{PROM}/api/v1/query?" + urllib.parse.urlencode({"query": expr, "time": at})
+    u = f"{PROM}/api/v1/query?" + urllib.parse.urlencode({"query": site(expr), "time": at})
     return json.load(urllib.request.urlopen(u, timeout=30))["data"]["result"]
 
 
@@ -39,6 +51,8 @@ def main():
     run, start, end = os.environ.get("RUN"), os.environ.get("START"), os.environ.get("END")
     if not (run and start and end):
         sys.exit("ABORTED: set RUN, START and END")
+    if SITE not in FOG:
+        sys.exit("ABORTED: SITE must be a, b or unset")
     run_dir = os.path.join("results", run)
     t0, t1 = ts(start), ts(end)
     series = {
@@ -46,7 +60,7 @@ def main():
         "e2e_p95_s": "histogram_quantile(0.95, sum by (le) (rate(onco_e2e_duration_seconds_bucket[30s])))",
         "arrivals_per_min": 'sum(rate(onco_studies_total{event="arrived"}[30s])) * 60',
         "completed_per_min": 'sum(rate(onco_studies_total{event="completed"}[30s])) * 60',
-        "cpu_fog1": 'k8s_node_cpu_utilization_ratio{continuum_node="fog-1"}',
+        "cpu_fog1": f'k8s_node_cpu_utilization_ratio{{continuum_node="{FOG[SITE]}"}}',
         "cpu_cloud1": 'k8s_node_cpu_utilization_ratio{continuum_node="cloud-1"}',
     }
     rows = {}

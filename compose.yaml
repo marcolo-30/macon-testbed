@@ -1,6 +1,27 @@
 # MANAGEMENT PLANE — everything that must survive between experiments lives in named volumes.
 name: macon
 
+# Shared settings of the MAS agents (agent-a, agent-b), see below.
+x-mas-env: &mas-env
+  XMPP_DOMAIN: ${XMPP_DOMAIN:-macon.local}
+  PROMETHEUS_URL: http://prometheus:9090
+  OTLP_ENDPOINT: http://otel-collector:4317
+  RESULTS_DIR: /results
+  AGENT_CONFIG_DIR: /config
+
+x-mas-agent: &mas-agent
+  profiles: ["mas"]
+  build: ./agent
+  restart: unless-stopped
+  user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+  volumes:
+    - ./results:/results
+    - ./workloads/.generated:/kube:ro    # directory mount: a regenerated kubeconfig is seen
+    - ./agent:/config:ro                 # confs and policies/ (hot reload)
+  depends_on:
+    ejabberd:
+      condition: service_healthy
+
 services:
   ejabberd:
     build: ./ejabberd
@@ -62,6 +83,27 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus]
 
+  # Agent event log (results/<run>/events.jsonl) in Grafana: Alloy ships it to Loki.
+  loki:
+    image: grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e   # 3.7.11, pinned 2026-11-30
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+
+  alloy:
+    image: grafana/alloy@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189   # v1.22.0, pinned 2026-11-30
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./results:/results:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on: [loki]
+
   # MACON agent: `make agent` (compose profile "agent")
   agent:
     profiles: ["agent"]
@@ -94,7 +136,68 @@ services:
       ejabberd:
         condition: service_healthy
 
+  # MAS experiment: one MACON agent per hospital site (namespace hosp-a / hosp-b,
+  # own JID, kubeconfig and app/metrics/policy conf) plus agent-cloud (no app,
+  # monitors cloud-1). `make mas-up` prepares them (scripts/mas-agents.sh) and starts
+  # them with RUN_ID=<run>: events in results/<run>-a, -b and -cloud.
+  # MAS_COORD unset: independent agents (arm 1). MAS_COORD=1: Contract Net (arm 2),
+  # each agent offers its own site's nodes (OFFER_NODES) and asks its PEERS.
+  agent-a:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_A_USER:-agent_a}
+      AGENT_PASSWORD: ${AGENT_A_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-a     # Prometheus label service_name
+      RUN_ID: ${RUN_ID:-mas}-a
+      APP_NAMESPACE: hosp-a
+      APP_CONF: app-onco-a.conf
+      METRICS_CONF: metrics-onco-a.conf
+      POLICY_CONF: policy-a.conf           # written by scripts/mas-agents.sh
+      KUBECONFIG: /kube/kubeconfig-macon-agent-a.yaml
+      PEERS: ${MAS_COORD:+agent_b@${XMPP_DOMAIN:-macon.local},agent_cloud@${XMPP_DOMAIN:-macon.local}}
+      OFFER_NODES: ${MAS_COORD:+edge-1,edge-2,fog-1}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
+
+  agent-b:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_B_USER:-agent_b}
+      AGENT_PASSWORD: ${AGENT_B_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-b
+      RUN_ID: ${RUN_ID:-mas}-b
+      APP_NAMESPACE: hosp-b
+      APP_CONF: app-onco-b.conf
+      METRICS_CONF: metrics-onco-b.conf
+      POLICY_CONF: policy-b.conf
+      KUBECONFIG: /kube/kubeconfig-macon-agent-b.yaml
+      PEERS: ${MAS_COORD:+agent_a@${XMPP_DOMAIN:-macon.local},agent_cloud@${XMPP_DOMAIN:-macon.local}}
+      OFFER_NODES: ${MAS_COORD:+edge-3,edge-4,fog-2}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
+
+  # Cloud agent: no app, policy always passive (Analyze/Plan/Execute null).
+  # It monitors cloud-1; with MAS_COORD=1 it also answers CFPs for cloud-1.
+  agent-cloud:
+    <<: *mas-agent
+    environment:
+      <<: *mas-env
+      AGENT_USER: ${AGENT_CLOUD_USER:-agent_cloud}
+      AGENT_PASSWORD: ${AGENT_CLOUD_PASSWORD:-change-me}
+      OTEL_SERVICE_NAME: macon-agent-cloud
+      RUN_ID: ${RUN_ID:-mas}-cloud
+      APP_NAMESPACE: macon-cloud
+      APP_CONF: app-cloud.conf
+      METRICS_CONF: metrics-cloud.conf
+      POLICY_CONF: policy-cloud.conf
+      KUBECONFIG: /kube/kubeconfig-macon-agent-cloud.yaml
+      AGENT_NODE: cloud-1
+      OFFER_NODES: ${MAS_COORD:+cloud-1}
+      CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
+
 volumes:
+  loki-data:
+  alloy-data:
   ejabberd-db:
   prometheus-data:
   grafana-data:
