@@ -16,15 +16,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from macon import agents  # noqa: E402
 
 # Fake app plug-in macon.apps.fake (the real ones are macon/apps/<type>.py).
-_pkg = types.ModuleType("macon.apps")
-_pkg.__path__ = []
+import macon.apps as _pkg  # noqa: E402  (the real package; only the fake module is injected)
 _fake = types.ModuleType("macon.apps.fake")
 _fake.agent_conf = lambda app, scenario: {"name": app["name"], "components": {
     "front": {"deployment": f"{app['name']}-front"},
     "worker": {"deployment": f"{app['name']}-worker", "migrable": True, "tiers": ["fog", "cloud"]}}}
 _fake.metrics_conf = lambda app, scenario: json.dumps(
     {"app_qos": {"query": f'max(app_qos{{app="{app["name"]}"}})', "type": "scalar"}})
-sys.modules.setdefault("macon.apps", _pkg)
+_pkg.fake = _fake
 sys.modules["macon.apps.fake"] = _fake
 
 
