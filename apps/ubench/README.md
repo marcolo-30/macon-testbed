@@ -66,3 +66,8 @@ Resource attributes `app`, `domain`, `component` (= service) become labels.
 | `ubench_e2e_duration_seconds{status}` | entry | end-to-end latency |
 | `ubench_requests_total{status}` | every service | requests served (ok, error) |
 | `ubench_state_bytes` | every service | in-memory state |
+
+`app_offered_cores` counts the arrivals *at that service*: when an upstream
+service on the same saturated node throttles the flow, a downstream service sees
+less than the client offers (chain-3 test: 0.80 cores peak for `logic` at
+40 req/s offered, against 1.2 nominal).
