@@ -159,7 +159,9 @@ class QosCnpPolicy(unittest.TestCase):
         policy = load_policy("qos_cnp", self.fake_agent(["fog-1"], ["b@macon.local"]))
         policy.home = {"analysis": "fog-1"}
         self.assertTrue(policy.can_offer("fog-1"))
-        policy.agent.placement["analysis"] = "cloud-1"               # away: keep home free
+        policy.agent.placement["analysis"] = "cloud-1"               # away: lend home (default)
+        self.assertTrue(policy.can_offer("fog-1"))
+        policy.params = {"lend_home": False}                         # away: keep home free
         self.assertFalse(policy.can_offer("fog-1"))
 
 

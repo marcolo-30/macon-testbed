@@ -167,10 +167,13 @@ initiator (agent_a)                     participants (agent_b, agent_cloud)
   ACCEPT_PROPOSAL --------------------->  winner: reservation accepted (CNP_ACCEPT_TTL_S)
   REJECT_PROPOSAL --------------------->  others: reservation released
   Execute: patch nodeSelector, wait for the rollout
-  INFORM {result: done} --------------->  reservation becomes "occupied" (no TTL)
+  INFORM {result: done} --------------->  reservation becomes "occupied" (lease)
    (or FAILURE) ----------------------->  reservation released
+  every CNP_LEASE_S while the component runs there:
+  INFORM {result: renew} -------------->  lease extended (CNP_LEASE_S x CNP_LEASE_MISSES)
   ... later the component leaves that node (e.g. returns home)
   RELEASE ----------------------------->  occupied capacity released
+                                          INFORM {event: capacity_freed} -> other agents
 ```
 
 ### Messages
@@ -188,10 +191,15 @@ template matches the protocol, the sender role and its performatives.
 | `refuse` | participant -> initiator | reason (`no_offer_nodes`, `no_capacity`, `tier_not_allowed`, `origin_node`, `no_cpu_metric`, `kept_for_own_app`, `deadline_passed`), component |
 | `accept-proposal` | initiator -> winner | node, component |
 | `reject-proposal` | initiator -> other proposers | node, component, reason (`not_selected`, or `late` for a PROPOSE after the deadline) |
-| `inform` | initiator -> host | result=done, node, component (migration finished) |
+| `inform` | initiator -> host | result=done (migration finished) or result=renew (lease keep-alive); node, component, cores, lease_s, namespace, selector |
+| `inform` | participant -> other agents | event=capacity_freed, node, cores, reason, offer_nodes (accepted/occupied capacity came back) |
 | `failure` | initiator -> host | node, component, reason=migration_failed |
-| `failure` | participant -> initiator | reason=reservation_expired (ACCEPT arrived after the TTL) |
-| `release` | initiator -> host | node, component (testbed extension: the component left the node) |
+| `failure` | participant -> initiator | reason `reservation_expired` (ACCEPT arrived after the TTL), `host_stopped` (the host is stopping), `unknown_contract` (renewal for a node it does not offer), `component_gone` (pod check) |
+| `release` | initiator -> host | node, component, reason (none = the component left, `holder_stopped`, `component_moved`) (testbed extension) |
+
+`cfp` also carries `namespace` and `selector` of the component (for the
+host's pod check); `propose` and `refuse` carry the participant's
+`offer_nodes`, so initiators learn which nodes each peer can offer.
 
 ### Reservations and free capacity
 
@@ -213,7 +221,7 @@ node with the best local score if `free >= CNP_MIN_FIT x demand`.
 |---|---|---|
 | proposed | PROPOSE | ACCEPT (-> accepted), REJECT, or `CNP_TTL_S` |
 | accepted | ACCEPT | INFORM done (-> occupied), FAILURE, or `CNP_ACCEPT_TTL_S` |
-| occupied | INFORM done | RELEASE |
+| occupied | INFORM done (or a renewal of an unknown contract: adopted) | RELEASE, lease over, component gone |
 
 The initiator scores the proposals with the `qos_threshold` where-score,
 `fit - w_rtt x rtt_peers_ms / 50 - w_cost x tier_cost / 4` (weights from the
@@ -226,6 +234,77 @@ its QoS is below `qos_min`, while it is migrating, and while one of its
 components is away from that node (so it can come back). An agent without
 `can_offer` in its policy (e.g. `agent_cloud`, passive) offers all its nodes.
 
+### Lease, stop and backoff
+
+**Lease.** An occupied reservation is a lease. While its component runs on
+the host's node, the holder sends `inform` result=renew every `CNP_LEASE_S`
+(15 s); the host extends the lease to `lease_s x CNP_LEASE_MISSES` (45 s) from
+the last renewal and frees it when it runs out (`cnp_release`
+reason=`lease_expired`), e.g. when the holder agent died. The holder stops
+renewing and sends RELEASE (`component_moved`) if Monitor sees its component
+on another node twice in a row while no migration is running. A renewal for a
+contract the host does not know (it restarted and lost its memory) re-creates
+it as occupied (`cnp_occupied` adopted=true) if the node is in its
+`OFFER_NODES`; otherwise the host answers `failure unknown_contract` and the
+holder drops the contract. `CNP_LEASE_S=0` disables the lease (occupied until
+RELEASE, as before).
+
+**Pod check.** Every `CNP_LEASE_S` the host also lists the holder's pods
+(`namespace` + `selector` from the CFP) on its node. After
+`CNP_POD_ABSENT_CHECKS` (2) checks in a row without a live pod, it frees the
+reservation (`component_gone`) and tells the holder (`failure
+component_gone`). It needs `list pods` in the holder's namespace; without it
+(the per-site RBAC only allows the agent's own namespace) the check is skipped
+(`cnp_pod_check_unavailable`, once per namespace) and only the lease applies.
+
+**Stop.** `ContractNet.start()` wraps `agent.stop()`, so SIGTERM / Ctrl+C
+(`agent.py` calls `agent.stop()`) first runs `ContractNet.shutdown()` while
+XMPP is still connected:
+
+- as holder: RELEASE (`holder_stopped`) for every contract it holds (its
+  component may keep running there; the host still counts it in the measured
+  CPU);
+- as initiator: REJECT (`initiator_stopped`) the proposals of open
+  negotiations, which end without award (`cnp_no_award` reason=`stopping`);
+- as host: FAILURE `host_stopped` for proposed and accepted reservations (the
+  initiator drops the contract; a migration already running still finishes),
+  and CFPs that arrive meanwhile are refused (`host_stopping`). Occupied
+  reservations are kept: their holders keep renewing, and a restarted host
+  adopts them again. Their holders are not told, because nothing changed for
+  the component.
+
+**Capacity freed.** When a host frees accepted or occupied capacity (release,
+failure, lease over, pod check), it sends `inform` event=capacity_freed to its
+`PEERS` and to every agent that has sent it a CFP (except the holder). An
+agent without `PEERS` (e.g. `agent_cloud`) learns its initiators from their
+CFPs.
+
+**CFP backoff (`qos_cnp`).** After k consecutive negotiations without award
+for a component, its next CFP waits `cfp_backoff_s x cfp_backoff_factor^(k-1)`,
+capped at `cfp_backoff_max_s` (30, 30, 60, 120, 240, 300, 300 s with the
+defaults); without failures `cfp_backoff_s` is still the minimum time between
+two CFPs. The backoff ends with an award, when the app QoS is back at or above
+`qos_min`, or when a peer announces freed capacity after the last CFP. A CFP is
+not sent to a peer known (from its replies) to offer only the node where the
+component already runs, or only nodes of tiers it may not use; if no peer is
+left, there is no CFP (`cnp_cfp_skipped`).
+
+| Param (`qos_cnp`, policy.conf) | Default | Meaning |
+|---|---|---|
+| `cfp_backoff_s` | 30 | Minimum time between CFPs; first backoff step |
+| `cfp_backoff_factor` | 2 | Multiplier per consecutive negotiation without award |
+| `cfp_backoff_max_s` | 300 | Backoff cap |
+| `demand_headroom` | 1.1 | `offered_cores` x this = demand in the CFP |
+| `lend_home` | true | Offer my home node while my component is away |
+| `local_min_fit` | 0.8 | A node of my own site must cover this share of the demand |
+
+**MAPE behaviours and messages.** SPADE gives a message to every behaviour
+whose template matches, and a behaviour without template matches everything.
+The MAPE behaviours (`agent.py`) use `cnp.receives_nothing` as `match`, so
+Contract Net messages only reach the participant and initiator behaviours
+(whose templates are disjoint by `cnp_role`); Sweep and Lease have a template
+that matches nothing.
+
 **Hierarchical variant (future):** a `continuum` manager can reuse the same
 messages: towards an initiator it is a participant; towards the site agents
 below it, an initiator that forwards the CFP and answers with the best
@@ -237,14 +316,17 @@ All in `events.jsonl`, with `conv` = conversation id:
 
 | kind | Fields |
 |---|---|
-| `cnp_started` | peers, offer_nodes, ttl_s, accept_ttl_s, cfp_timeout_s, margin_cores, min_fit |
+| `cnp_started` | peers, offer_nodes, ttl_s, accept_ttl_s, cfp_timeout_s, margin_cores, min_fit, lease_s, lease_misses, pod_check, pod_absent_checks |
 | `cnp_msg` | dir (`in`/`out`), performative, conv, peer, role, body (one per message) |
 | `cnp_cfp_start` | conv, component, peers, cfp |
-| `cnp_award` / `cnp_no_award` | conv, component, participant, node, scores, proposals, refusals, missing (peers that did not answer), negotiation_s, min_score |
+| `cnp_award` / `cnp_no_award` | conv, component, participant, node, scores, proposals, refusals, missing (peers that did not answer), negotiation_s, min_score; no_award also streak (consecutive), or reason=`stopping` |
+| `cnp_cfp_skipped` | component, origin, reason=`no_useful_peers`, peer_offers |
 | `cnp_reserve` | conv, state (proposed/accepted), node, cores, holder, component |
-| `cnp_occupied` | conv, node, cores, holder, component |
-| `cnp_release` | conv, reason (`rejected`, `expired`, `failure`, `released`), node, cores, holder, component, state |
-| `cnp_contract_broken` | conv, participant, contract, reason |
+| `cnp_occupied` | conv, node, cores, holder, component, lease_s, adopted (renewal of an unknown contract) |
+| `cnp_release` | conv, reason (`rejected`, `expired`, `failure`, `released`, `lease_expired`, `component_gone`, `component_moved`, `holder_stopped`, `host_stopped`), node, cores, holder, component, state |
+| `cnp_contract_broken` | conv, participant, contract, reason (`reservation_expired`, `host_stopped`, `unknown_contract`, `component_gone`) |
+| `cnp_pod_check_unavailable` | namespace, error, status (once per namespace) |
+| `cnp_shutdown` | released, rejected, failed (convs), kept_occupied |
 
 Messages per negotiation = count of `cnp_msg` with `dir=out` per `conv`;
 negotiation time = `negotiation_s` of `cnp_award`/`cnp_no_award`.
@@ -261,13 +343,22 @@ negotiation time = `negotiation_s` of `cnp_award`/`cnp_no_award`.
 | `CNP_MARGIN_CORES` | `0.2` | Safety margin subtracted from free capacity |
 | `CNP_MIN_FIT` | `1.0` | Minimum free / demand to propose (1 = the whole demand fits) |
 | `CNP_CAPACITY_CORES` | `{"rpi": 1, "gateway": 2, "vm": 4}` | Capacity per profile (JSON) |
+| `CNP_LEASE_S` | `15` | Holder: renewal period of occupied contracts (0 = no lease) |
+| `CNP_LEASE_MISSES` | `3` | Host: lease = holder's lease_s x this |
+| `CNP_POD_CHECK` | `1` | Host: check that hosted components still have a pod on the node |
+| `CNP_POD_ABSENT_CHECKS` | `2` | Host: checks in a row without a pod before freeing |
 
 ### Tests
 
 `tests/test_cnp.py` (no Kubernetes): pure logic, the `qos_cnp` where, and
 three SPADE agents over the testbed's ejabberd (best proposal accepted, others
 rejected, INFORM/RELEASE, two concurrent 2.7-core CFPs for the 4-core cloud,
-TTL expiry, late PROPOSE). In the agent image:
+TTL expiry, late PROPOSE). `tests/test_cnp_robust.py` (no XMPP, no
+Kubernetes: stub agents on an in-memory bus that dispatches like SPADE): lease
+renewal and expiry, adoption after a host restart, pod check, release on stop
+(holder, host, open negotiation), no CFP to peers offering only the origin,
+the `qos_cnp` backoff and its resets, message templates, narration. In the
+agent image:
 
 ```bash
 docker run --rm --network host -u 1000:1000 -v "$PWD/agent:/w:ro" -w /w \
