@@ -12,6 +12,7 @@
 #        `return_sustain` cycles and the CPU of its node fits in
 #        return_util_max * home capacity.
 # Anti-flapping: min_dwell_s after a move of that component.
+# Subclasses that only change *when* override trigger() (e.g. proactive_trend.py).
 #
 # Params (policy.conf "params", all optional): see DEFAULTS.
 # Metrics (metrics conf): app_qos (scalar), stage_s {component}, node_cpu_cores {node},
@@ -92,8 +93,10 @@ class CustomPolicy(Policy):
         if self.below:
             print(f"[Analyze] qos_threshold: QoS {qos:.2f} < {self.param('qos_min')} "
                   f"({self.below}/{self.param('sustain')})")
-        if self.below >= int(self.param("sustain")):
+        trigger = self.trigger(qos)
+        if trigger:
             self.below = 0
+            when_why, when_summary = trigger
             comp, growth = self.pick_component(stages)
             if comp is None:
                 print("[Plan] qos_threshold: no migrable component with stage data")
@@ -102,9 +105,8 @@ class CustomPolicy(Policy):
                 print(f"[Plan] qos_threshold: {comp} moved less than min_dwell_s ago")
                 return False
             target, scores = self.pick_node(comp, growth)
-            self.summary = (f"app QoS {qos:.2f} stayed under {self.param('qos_min')} for "
-                            f"{self.param('sustain')} checks and {comp} is {growth:.1f}x slower than usual")
-            self.why = (f"QoS {qos:.2f} < {self.param('qos_min')} for {self.param('sustain')} cycles; "
+            self.summary = f"{when_summary} and {comp} is {growth:.1f}x slower than usual"
+            self.why = (f"{when_why}; "
                         f"what: {comp} (stage {stages.get(comp, 0):.1f}s, x{growth:.1f} baseline); "
                         f"where: {scores}")
             print(f"[Plan] qos_threshold: {self.why}")
@@ -129,6 +131,15 @@ class CustomPolicy(Policy):
                                     f"{self.cpu(here):.2f} cores < {limit:.2f} at home ({home})")
                         return True
         return False
+
+    def trigger(self, qos):
+        """When to act (subclasses change only this): (why, summary) or None.
+        Reactive: QoS below qos_min for `sustain` consecutive cycles."""
+        if self.below >= int(self.param("sustain")):
+            return (f"QoS {qos:.2f} < {self.param('qos_min')} for {self.param('sustain')} cycles",
+                    f"app QoS {qos:.2f} stayed under {self.param('qos_min')} for "
+                    f"{self.param('sustain')} checks")
+        return None
 
     def home_has_room(self, comp, home, here):
         """Extra check before going home (subclasses: e.g. home lent to another agent)."""
