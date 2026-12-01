@@ -39,7 +39,7 @@
         "refresh": 2,
         "includeAll": true,
         "multi": true,
-        "regex": "/^mas-.*/",
+        "regex": "",
         "sort": 2,
         "current": {}
       }
@@ -75,7 +75,7 @@
       }
     ]
   },
-  "version": 3,
+  "version": 4,
   "panels": [
     {
       "id": 1,
