@@ -86,13 +86,14 @@ def simulate(seq, probs, a, leave, back, w_res, horizon_s):
         if back == "rule":
             go = healthy >= 6 and cores < 0.6 * a.home_capacity
         else:
+            fits = demand <= a.home_capacity - a.home_other
             if leave == "tree":
-                p_breach_home = p_home
+                p_breach_home = 0.0 if fits else p_home     # as proactive_tree.breach_prob
             else:
-                p_breach_home = 1.0 if demand > a.home_capacity - a.home_other else 0.0
+                p_breach_home = 0.0 if fits else 1.0
             d = placement_cost.compare(here={"price": PRICE["cloud"], "p_breach": 0.0},
                                        home={"price": PRICE["fog"], "p_breach": p_breach_home},
-                                       cores=cores, horizon_s=horizon_s, **w)
+                                       cores=demand / 1.1, horizon_s=horizon_s, **w)
             go = d["go"]
         if go:
             at_home, moves, below, healthy = True, moves + 1, 0, 0

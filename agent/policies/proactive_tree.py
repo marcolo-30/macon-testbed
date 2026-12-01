@@ -59,11 +59,15 @@ class CustomPolicy(_base.CustomPolicy):
         return fire, clear, text
 
     def breach_prob(self, comp, node, here):
-        """The model's P(breach) as if comp ran on node: same load, that node's
-        capacity and other CPU (load_ratio, cpu_util, cpu_sat_s recomputed)."""
+        """0 when the demand fits in the node's free CPU (capacity rules a breach
+        out; the model was trained where the component saturated its node and
+        does not know other nodes); otherwise the model's P(breach) as if comp ran
+        on node: same load, that node's capacity and other CPU (load_ratio,
+        cpu_util, cpu_sat_s recomputed)."""
+        fits = super().breach_prob(comp, node, here) == 0.0
         feats = pf.compute(self.history)
-        if feats is None or self.model is None:
-            return super().breach_prob(comp, node, here)
+        if fits or feats is None or self.model is None:
+            return 0.0 if fits else 1.0
         if node != here:
             cap = self.capacity(node)
             other = max(0.0, self.cpu(node))                      # comp does not run there

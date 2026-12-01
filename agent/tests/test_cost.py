@@ -79,7 +79,8 @@ class CostReturn(unittest.TestCase):
 
     def test_returns_when_home_has_room(self):
         p = load_policy("qos_threshold", stub_agent(), dict(self.PARAMS))
-        acted = run_cycles(p, self.away(10, knowledge(1.0, home_cpu=0.2, offered=0.5)))
+        # 0.8 cores over 300 s: cloud 48 vs fog 24 + move 15
+        acted = run_cycles(p, self.away(10, knowledge(1.0, home_cpu=0.2, offered=0.8)))
         self.assertTrue(acted)
         self.assertEqual(acted[0][1], "fog-1")
         self.assertGreaterEqual(acted[0][0], 1 + 30 / 5)                 # after min_dwell_s
@@ -109,6 +110,20 @@ class CostReturn(unittest.TestCase):
                 acted = run_cycles(p, [("fog-1", knowledge(1.0, 0.8, 0.5))] + [("cloud-1", k) for k in ks])
                 went_home = any(node == "fog-1" for _, node in acted)
                 self.assertEqual(went_home, expect_home, f"offered {offered}: {acted} {p.why}")
+
+    def test_tree_breach_prob_is_zero_where_the_load_fits(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.json")
+            json.dump(tree_json(), open(path, "w"))
+            p = load_policy("proactive_tree", stub_agent(), {"model": path})
+            p.agent.placement["analysis"] = "cloud-1"
+            from predict_tree import load_model
+            p.model = load_model(path)
+            for i in range(8):                               # history for the features
+                p.agent.knowledge = knowledge(1.0, home_cpu=0.1, offered=2.5, own=2.5, arrivals=10.0 + 20 * i)
+                p.observe()
+            self.assertEqual(p.breach_prob("analysis", "cloud-1", "cloud-1"), 0.0)    # 2.5 fits in 4
+            self.assertGreater(p.breach_prob("analysis", "fog-1", "cloud-1"), 0.5)   # 2.5 > 1.9 free at home
 
     def test_rearmed_after_a_move(self):
         with tempfile.TemporaryDirectory() as d:

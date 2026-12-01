@@ -196,7 +196,9 @@ class CustomPolicy(Policy):
         return float(self.param("tier_cost").get(tier, 1.0))
 
     def return_by_cost(self, comp, here, home):
-        cores = self.component_cores(comp, here)
+        # the load to run, the same on both nodes (what it uses now depends on the
+        # node: a bigger node lets it take more cores)
+        cores = self.demand_cores(comp, here)
         w = {k: float(self.param(k)) for k in ("w_slo", "w_mig", "w_res", "downtime_s", "cost_margin")}
         d = placement_cost.compare(
             here={"price": self.tier_price(here), "p_breach": self.breach_prob(comp, here, here)},

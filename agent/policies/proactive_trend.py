@@ -15,7 +15,7 @@
 #        staying; otherwise a proactive move is undone just before the burst it
 #        anticipated. Subclasses (proactive_tree) override predict() and
 #        breach_prob().
-#        Defaults cost_horizon_s 60 (about the predictor's horizon: a longer one
+#        Defaults cost_horizon_s 30 (the predictor's horizon: a longer one
 #        brings the component home right before the next burst) and w_res 0.05
 #        (ml/simulate_placement.py; above ~0.2 the cloud costs more than the
 #        violations it avoids and not migrating is cheapest).
@@ -44,7 +44,7 @@ class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
                 "window_s": 30, "ahead_s": 60, "confirm": 1, "min_points": 5,
                 "rearm_margin": 0.05, "reactive_fallback": True, "component": None,
-                "return_mode": "cost", "cost_horizon_s": 60.0, "w_res": 0.05}
+                "return_mode": "cost", "cost_horizon_s": 30.0, "w_res": 0.05}
     KIND = "trend"
 
     def __init__(self, agent):

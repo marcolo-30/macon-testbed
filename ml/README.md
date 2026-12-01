@@ -43,8 +43,10 @@ The proactive policies return a component home only when it is cheaper over the
 next `cost_horizon_s`, migration included (`return_mode: cost`,
 `agent/placement_cost.py`); P(breach at home) comes from the model evaluated as
 if the component ran there. Without it, a proactive move is undone right before
-the burst it anticipated (the old rule only sees that QoS is healthy). Defaults:
-`cost_horizon_s` 60 (about the model horizon) and `w_res` 0.05, from
+the burst it anticipated (the old rule only sees that QoS is healthy). P(breach) is 0 on a node where the demand (5-min peak of
+the offered load) fits in the free CPU: the model was trained where the
+component saturated its node and says nothing about bigger nodes. Defaults:
+`cost_horizon_s` 30 (the model horizon) and `w_res` 0.05, from
 `make ml-placement`; the weights express how much a core-second on each tier is
 worth against a second of SLO violation, so they are a choice of the operator.
 
