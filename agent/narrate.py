@@ -4,8 +4,9 @@ Grafana's MAS dashboard shows these sentences instead of raw event fields, so a
 reader who does not know the protocol can follow what the agents did. Only events
 worth reading get a sentence; the others return None.
 
-Agents are named after what they manage (agent_a -> Hospital A, agent_cloud ->
-Cloud); nodes get their role (fog-2 -> "fog-2 (Hospital B server)").
+Agents are named after what they manage (agent_d1 -> Agent d1, agent_a -> Agent A,
+agent_cloud_1 -> Cloud agent cloud-1); nodes get their tier and, for edges, their
+fog (edge-3 -> "edge-3 (edge under fog-2)"). No application or site vocabulary.
 """
 
 PERFORMATIVE = {
@@ -88,31 +89,27 @@ def columns(kind, f, me, nodes):
 
 def agent_name(jid):
     user = str(jid or "").split("@")[0]
-    if user.startswith("agent_") and len(user) == len("agent_") + 1:
-        return "Hospital " + user[-1].upper()
     if user == "agent_cloud":
-        return "Cloud"
+        return "Cloud agent"
+    if user.startswith("agent_cloud_"):
+        return "Cloud agent " + user[len("agent_"):].replace("_", "-")
+    if user.startswith("agent_"):
+        rest = user[len("agent_"):]
+        return "Agent " + (rest.upper() if len(rest) == 1 else rest.replace("_", "-"))
     return user or "agent"
 
 
 def node_name(node, nodes):
-    """fog-2 -> 'fog-2 (Hospital B server)', edge-1 -> 'edge-1 (Hospital A device)'."""
+    """fog-2 -> 'fog-2 (fog)', edge-1 -> 'edge-1 (edge under fog-1)'."""
     if not node:
         return "?"
     info = (nodes or {}).get(node, {})
     tier = info.get("tier") or node.split("-")[0]
 
-    def hospital(fog):
-        try:
-            return "Hospital " + chr(ord("A") + int(fog.split("-")[1]) - 1)
-        except (IndexError, ValueError):
-            return fog
-    if tier == "cloud":
-        return f"{node} (cloud)"
-    if tier == "fog":
-        return f"{node} ({hospital(node)} server)"
-    if tier == "edge" and info.get("parent"):
-        return f"{node} ({hospital(info['parent'])} device)"
+    if tier in ("cloud", "fog"):
+        return f"{node} ({tier})"
+    if tier == "edge":
+        return f"{node} (edge under {info['parent']})" if info.get("parent") else f"{node} (edge)"
     return node
 
 
