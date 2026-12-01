@@ -7,6 +7,9 @@ One agent, one application. MAPE loop: Monitor -> Analyze -> Plan -> Execute.
        to the logical node name (label continuum/name) and waits for the rollout.
 
 Policies and metrics are hot-reloaded from policy.conf and metrics.conf.
+Node label keys, metric source, actuator, Kubernetes credentials (kubeconfig or
+in-cluster ServiceAccount) and XMPP server are configurable (agentconf.py,
+backends.py); the defaults are the testbed's.
 """
 import asyncio
 import datetime
@@ -14,13 +17,13 @@ import importlib.util
 import json
 import os
 import signal
-import time
 
-import httpx
 import spade
 from kubernetes import client, config
 from spade.behaviour import OneShotBehaviour, PeriodicBehaviour
 
+import agentconf  # settings from the environment (agent/agentconf.py)
+import backends   # metric source and actuator (agent/backends.py)
 import cnp       # Contract Net between agents (agent/cnp.py)
 import narrate   # plain-language sentence per event (agent/narrate.py)
 
@@ -34,14 +37,25 @@ EVENT_HOOKS = []
 
 
 def open_event_log():
-    """Append events to $RESULTS_DIR/<RUN_ID>/events.jsonl (one JSON object per line)."""
+    """Append events to $RESULTS_DIR/<RUN_ID>/events.jsonl (one JSON object per line).
+
+    Every event is also printed on stdout as "MACON_EVENT <json>" (kubectl logs).
+    RESULTS_DIR set but empty, or not writable: stdout only. Returns the run
+    directory or None.
+    """
     run_id = os.environ.get("RUN_ID") or (
         "agent-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S"))
-    results_dir = os.environ.get("RESULTS_DIR", os.path.join(HERE, "..", "results"))
-    run_dir = os.path.join(results_dir, run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    EVENTS["file"] = open(os.path.join(run_dir, "events.jsonl"), "a", encoding="utf-8")
     EVENTS["run_id"] = run_id
+    results_dir = agentconf.events_dir(os.environ, HERE)
+    if results_dir is None:
+        return None
+    run_dir = os.path.join(results_dir, run_id)
+    try:
+        os.makedirs(run_dir, exist_ok=True)
+        EVENTS["file"] = open(os.path.join(run_dir, "events.jsonl"), "a", encoding="utf-8")
+    except OSError as e:
+        print(f"[event] events.jsonl not writable ({e!r}): stdout only")
+        return None
     return run_dir
 
 
@@ -66,7 +80,7 @@ def log_event(kind, **fields):
         extra["text"] = text
     line = json.dumps({"t": now, "run_id": EVENTS["run_id"], "kind": kind, **fields, **extra},
                       default=str)
-    print("[event] " + line)
+    print("MACON_EVENT " + line, flush=True)
     for hook in EVENT_HOOKS:              # e.g. Telemetry counts Contract Net events
         try:
             hook(kind, fields)
@@ -319,24 +333,9 @@ class MonitorBehaviour(PeriodicBehaviour):
         metrics = agent.active_metrics
         if not metrics:
             return
-        names = list(metrics)
-        async with httpx.AsyncClient(timeout=5.0) as http:
-            responses = await asyncio.gather(
-                *[http.get(f"{agent.prometheus_url}/api/v1/query",
-                           params={"query": metrics[n]["query"]}) for n in names],
-                return_exceptions=True,
-            )
-        for name, res in zip(names, responses):
-            cfg = metrics[name]
-            try:
-                if isinstance(res, Exception):
-                    raise res
-                res.raise_for_status()
-                results = res.json().get("data", {}).get("result", [])
-            except Exception as e:
-                print(f"[Monitor] ⚠️  Error en '{name}': {e!r}")
-                agent.knowledge[name] = None
-                continue
+        answers = await agent.metric_source.query(metrics)   # None = failed, [] = empty
+        for name, cfg in metrics.items():
+            results = answers.get(name)
             if not results:
                 agent.knowledge[name] = None
                 continue
@@ -345,11 +344,11 @@ class MonitorBehaviour(PeriodicBehaviour):
                 labels = cfg.get("node_label", "continuum_node")
                 labels = [labels] if isinstance(labels, str) else labels
                 agent.knowledge[name] = {
-                    "->".join(r["metric"][l] for l in labels): to_float(r["value"][1])
+                    "->".join(r["metric"][l] for l in labels): to_float(r["value"])
                     for r in results if all(r["metric"].get(l) for l in labels)
                 }
             else:
-                agent.knowledge[name] = to_float(results[0]["value"][1])
+                agent.knowledge[name] = to_float(results[0]["value"])
 
     async def run(self):
         agent = self.agent
@@ -361,7 +360,8 @@ class MonitorBehaviour(PeriodicBehaviour):
             # make cluster-up regenerates the kubeconfig (new port and credentials).
             await loop.run_in_executor(None, agent.load_kube)
         except Exception as e:
-            print(f"[Monitor] ❌ Kubeconfig not usable ({agent.kubeconfig_path}): {e!r}")
+            print(f"[Monitor] ❌ Kubernetes credentials not usable "
+                  f"({agent.kubeconfig_path or agent.kube_mode}): {e!r}")
             return
         try:
             placement = await loop.run_in_executor(None, self.get_placement)
@@ -429,48 +429,12 @@ class PlanBehaviour(OneShotBehaviour):
 
 
 class ExecuteBehaviour(OneShotBehaviour):
-    def wait_for_rollout(self, target_k8s_name, started, selector):
-        """(ok, ready_s): ok when exactly one pod remains, Ready, on the target node.
-
-        ready_s = seconds until a pod on the target was Ready (the app serves
-        again); the old pod keeps draining its queue for a while after that.
-        """
-        agent = self.agent
-        core = client.CoreV1Api()
-        deadline = time.monotonic() + agent.rollout_timeout_s
-        ready_s = None
-        is_ready = lambda p: any(c.type == "Ready" and c.status == "True"
-                                 for c in (p.status.conditions or []))
-        while time.monotonic() < deadline:
-            pods = core.list_namespaced_pod(
-                namespace=agent.namespace, label_selector=selector
-            ).items
-            new = [p for p in pods if p.spec.node_name == target_k8s_name
-                   and p.metadata.deletion_timestamp is None and is_ready(p)]
-            if new and ready_s is None:
-                ready_s = time.monotonic() - started
-            if len(pods) == 1 and new:
-                return True, ready_s
-            time.sleep(1)
-        return False, ready_s
-
     def migrate(self, target, component):
+        """Blocking: the actuator (default: nodeSelector patch + rollout wait).
+        Returns (ok, ready_s, seconds)."""
         agent = self.agent
-        spec = agent.components[component]
-        apps = client.AppsV1Api()
-        dep = apps.read_namespaced_deployment(spec["deployment"], agent.namespace)
-        # Remove any other pinning key, then pin by logical node name.
-        # (A dict body is sent as a strategic merge patch; null deletes a key.)
-        selector = {k: None for k in (dep.spec.template.spec.node_selector or {})}
-        selector["continuum/name"] = target
-        started = time.monotonic()
-        apps.patch_namespaced_deployment(
-            name=spec["deployment"],
-            namespace=agent.namespace,
-            body={"spec": {"template": {"spec": {"nodeSelector": selector}}}},
-        )
-        ok, ready_s = self.wait_for_rollout(agent.nodes[target]["k8s_name"], started, spec["selector"])
-        return ok, ready_s, time.monotonic() - started
+        return agent.actuator.move(agent.namespace, agent.components[component], target,
+                                   agent.nodes[target], agent.rollout_timeout_s)
 
     async def run(self):
         agent = self.agent
@@ -522,8 +486,14 @@ class ClusterAgent(spade.agent.Agent):
         # without encryption (verify_security=False does not change that), and
         # ejabberd rejects SCRAM without TLS ("Invalid channel binding").
         # So allow PLAIN, only on the isolated macon_default network.
-        if os.environ.get("XMPP_ALLOW_PLAIN", "1") == "1":
+        xmpp = agentconf.xmpp(os.environ)
+        if xmpp["allow_plain"]:
             self.client["feature_mechanisms"].config["unencrypted_plain"] = True
+        # SPADE connects to the JID's domain. XMPP_SERVER/XMPP_PORT connect
+        # elsewhere (e.g. host.k3d.internal from a pod) keeping the JID domain.
+        connect = self.client.connect
+        self.client.connect = lambda host=None, port=None, **kw: connect(
+            host=xmpp["server"], port=xmpp["port"], **kw)
         await super()._async_connect()
 
     def load_components(self, path):
@@ -541,37 +511,39 @@ class ClusterAgent(spade.agent.Agent):
                         "migrable": True}}
 
     def refresh_inventory(self):
-        """Logical node inventory from the continuum/* node labels."""
+        """Logical node inventory from the node labels (NODE_*_LABEL, default continuum/*)."""
         nodes = {}
         for n in client.CoreV1Api().list_node().items:
-            labels = n.metadata.labels or {}
-            name = labels.get("continuum/name")
-            if not name:  # control plane
+            info = agentconf.node_from_labels(n.metadata.labels, self.label_keys)
+            if not info:  # no logical name, e.g. the control plane
                 continue
-            nodes[name] = {
-                "k8s_name": n.metadata.name,
-                "tier": labels.get("continuum/tier"),
-                "parent": labels.get("continuum/parent"),
-                "profile": labels.get("continuum/profile"),
-                "type": labels.get("continuum/type"),
-            }
+            name = info.pop("name")
+            nodes[name] = {"k8s_name": n.metadata.name, **info}
         self.nodes = nodes
         self.k8s_to_logical = {v["k8s_name"]: k for k, v in nodes.items()}
 
     def load_kube(self):
         """(Re)load the kubeconfig when the file changes. Returns True if reloaded.
 
+        In a pod without KUBECONFIG: the ServiceAccount token (in-cluster), loaded
+        once; the client re-reads the rotated token by itself.
         KUBE_SERVER overrides the API address: the generated kubeconfig points to
         https://0.0.0.0:<port>, which only works from the WSL host. Inside the
         macon_default network use https://k3d-continuum-serverlb:6443.
         """
-        mtime = os.path.getmtime(self.kubeconfig_path)
-        if mtime == self.kubeconfig_mtime:
-            return False
         cfg = client.Configuration()
-        config.load_kube_config(config_file=self.kubeconfig_path,
-                                context=os.environ.get("KUBE_CONTEXT") or None,
-                                client_configuration=cfg)
+        if self.kube_mode == "incluster":
+            if self.kubeconfig_mtime is not None:
+                return False
+            config.load_incluster_config(client_configuration=cfg)
+            mtime = "incluster"
+        else:
+            mtime = os.path.getmtime(self.kubeconfig_path)
+            if mtime == self.kubeconfig_mtime:
+                return False
+            config.load_kube_config(config_file=self.kubeconfig_path,
+                                    context=os.environ.get("KUBE_CONTEXT") or None,
+                                    client_configuration=cfg)
         server = os.environ.get("KUBE_SERVER")
         if server:
             cfg.host = server
@@ -589,20 +561,26 @@ class ClusterAgent(spade.agent.Agent):
         self.nodes = {}
         self.k8s_to_logical = {}
 
-        self.prometheus_url = env("PROMETHEUS_URL", "http://localhost:9090")
+        self.label_keys = agentconf.node_label_keys(os.environ)
+        source = agentconf.metric_source(os.environ)
+        self.prometheus_url = source["url"]
+        self.metric_source = agentconf.load_plugin(source["kind"], backends.METRIC_SOURCES)(source)
+        act = agentconf.actuator(os.environ)
+        self.actuator = agentconf.load_plugin(act["kind"], backends.ACTUATORS)(act)
         self.namespace = env("APP_NAMESPACE", "apps")
         self.deployment = env("APP_DEPLOYMENT", "qos-app")
         self.pod_label_selector = env("APP_LABEL_SELECTOR", "app=qos-app")
         self.cooldown_s = float(env("COOLDOWN_S", "20"))
         self.rollout_timeout_s = float(env("ROLLOUT_TIMEOUT_S", "180"))
-        self.kubeconfig_path = env(
-            "KUBECONFIG",
-            os.path.join(HERE, "..", "infra", ".generated", "kubeconfig-continuum.yaml"))
+        self.kube_mode, self.kubeconfig_path = agentconf.kube_auth(os.environ, HERE)
         self.kubeconfig_mtime = None
 
         # Hot-reloaded files. In the container the host's agent/ dir is mounted here.
         config_dir = env("AGENT_CONFIG_DIR", HERE)
-        self.policies_dir = os.path.join(config_dir, "policies")
+        # Policies: POLICIES_DIR, else <config dir>/policies, else the ones in the image.
+        self.policies_dir = env("POLICIES_DIR") or next(
+            (d for d in (os.path.join(config_dir, "policies"), os.path.join(HERE, "policies"))
+             if os.path.isdir(d)), os.path.join(config_dir, "policies"))
         self.policy_conf_path = os.path.join(config_dir, env("POLICY_CONF") or "policy.conf")
         self.metrics_conf_path = os.path.join(config_dir, env("METRICS_CONF") or "metrics.conf")
         # app.conf (optional): the application's components. Without it, one
@@ -629,8 +607,11 @@ class ClusterAgent(spade.agent.Agent):
 
         log_event("agent_started", components=self.components, primary=self.primary,
                   deployment=self.deployment, namespace=self.namespace,
-                  prometheus=self.prometheus_url, kubeconfig=self.kubeconfig_path,
-                  config_dir=config_dir)
+                  prometheus=self.prometheus_url, metric_source=source["kind"],
+                  actuator=act["kind"], label_keys=self.label_keys,
+                  kube_auth=self.kube_mode,
+                  kubeconfig=self.kubeconfig_path if self.kube_mode == "kubeconfig" else None,
+                  config_dir=config_dir, policies_dir=self.policies_dir)
         try:
             await asyncio.get_running_loop().run_in_executor(None, self.load_kube)
         except Exception as e:
@@ -646,9 +627,8 @@ class ClusterAgent(spade.agent.Agent):
 
 
 async def main():
-    env = os.environ.get
     run_dir = open_event_log()
-    print(f"Events -> {run_dir}/events.jsonl")
+    print(f"Events -> {run_dir}/events.jsonl" if run_dir else "Events -> stdout only (MACON_EVENT)")
 
     # docker stop sends SIGTERM; Ctrl+C sends SIGINT. Both stop the agent cleanly.
     stop = asyncio.Event()
@@ -656,10 +636,12 @@ async def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
-    jid = f"{env('AGENT_USER', 'cluster_agent')}@{env('XMPP_DOMAIN', 'localhost')}"
-    agent = ClusterAgent(jid, env("AGENT_PASSWORD", "change-me"), verify_security=False)
+    xmpp = agentconf.xmpp(os.environ)
+    jid = xmpp["jid"]
+    agent = ClusterAgent(jid, xmpp["password"], port=xmpp["port"], verify_security=False)
     await agent.start(auto_register=True)
-    print(f"Agent running as {jid}. Stop with Ctrl+C or docker stop.")
+    print(f"Agent running as {jid} (server {xmpp['server']}:{xmpp['port']}). "
+          "Stop with Ctrl+C or docker stop.")
     while agent.is_alive() and not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), timeout=1)
@@ -669,7 +651,8 @@ async def main():
     agent.telemetry.shutdown()
     log_event("agent_stopped", node=agent.current_node,
               migration_in_flight=agent.migration_in_flight)
-    EVENTS["file"].close()
+    if EVENTS["file"]:
+        EVENTS["file"].close()
     print("Agent stopped.")
 
 

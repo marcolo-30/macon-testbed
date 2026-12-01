@@ -158,10 +158,24 @@ Each app type declares its components for the agent (`app.conf` format of
   `cloud_agent: true`. Agents run **as pods in the cluster** (namespace
   `macon-agents`), each on a fog node of its domain (cloud agents on their cloud).
 - XMPP server: the existing ejabberd (reachable from pods at `host.k3d.internal`).
-  Accounts `agent_<domain>`, `agent_cloud_<n>`.
-- Generated per agent: `PEERS` = all other agents; `OFFER_NODES` = nodes of its
-  domain (cloud agent: its cloud node); app.conf, metrics.conf and policy.conf from
-  the scenario.
+  Accounts `agent_<domain>`, `agent_cloud_<n>` (dashes -> underscores), with a
+  random password per render stored only in the Secret `macon-agents-xmpp` and
+  registered with `ejabberdctl` (in-band registration is limited to one per source
+  IP every 10 minutes, so it is not relied on).
+- Generated per agent (`macon/agents.py`): Deployment `agent-<domain>` /
+  `agent-<cloud>` pinned to the domain's first fog / the cloud node; ConfigMap
+  `agent-<x>-conf`; `PEERS` = all other agents; `OFFER_NODES` = nodes of its
+  domain (cloud agent: its cloud node); app.conf and metrics.conf from
+  `macon/apps/<type>.py` (`agent_conf`, `metrics_conf`; node CPU and link RTT
+  queries are added unless the app defines them), policy.conf from `agents`
+  (cloud agents and the arm `passive` are always passive).
+- Permissions: one ServiceAccount per agent (in-cluster auth); ClusterRole
+  get/list nodes and pods; in the managed app's namespace, get/list/watch
+  Deployments and patch only the migrable ones.
+- Events: one `MACON_EVENT <json>` line per event on stdout; `collect` writes
+  `results/<run>/agent-<x>/events.jsonl` and `agent.log` from the pod logs.
+- An agent manages one app: a domain with several apps gets an agent for the
+  first one (warning).
 - The agent must not assume the testbed: node label keys (`continuum/name`,
   `continuum/tier`, `continuum/parent`), the metric source and the actuator
   (patch the Deployment's nodeSelector) are configurable, with today's values as
