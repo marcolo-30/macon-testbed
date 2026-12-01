@@ -44,6 +44,7 @@ import json
 import os
 import secrets
 import subprocess
+import time
 import sys
 import warnings
 from pathlib import Path
@@ -343,9 +344,14 @@ def register_accounts(passwords, domain):
     for user, password in passwords.items():
         code, out = _ejabberdctl(["register", user, domain, password])
         if code != 0 and "already registered" in out:
-            # ejabberd 26 has no change_password command: re-create the account
+            # ejabberd 26 has no change_password command: re-create the account.
+            # Unregistering a connected user is asynchronous, so retry briefly.
             _ejabberdctl(["unregister", user, domain])
-            code, out = _ejabberdctl(["register", user, domain, password])
+            for _ in range(10):
+                code, out = _ejabberdctl(["register", user, domain, password])
+                if code == 0 or "already registered" not in out:
+                    break
+                time.sleep(1)
         if code != 0:
             raise RuntimeError(f"ejabberdctl could not register {user}@{domain} (exit {code}); "
                                f"is {EJABBERD_CONTAINER} running?")

@@ -137,7 +137,15 @@ def agent_docs(scenario, arm, run, log=print):
     if arm == "none":
         return []
     mod = plugins.agents_module(log)
-    return docs_of(mod.render(scenario, arm, run)) if mod else []
+    if mod is None:
+        return []
+    # Only to find the objects to delete: no account registration, dummy passwords.
+    try:
+        users = [a["user"] for a in mod.plan(scenario)]
+        return docs_of(mod.render(scenario, arm, run, passwords={u: "unused" for u in users},
+                                  register=False))
+    except (AttributeError, TypeError):
+        return docs_of(mod.render(scenario, arm, run))
 
 
 def agents_up(scenario, kube, arm, run, build=False, log=print):
