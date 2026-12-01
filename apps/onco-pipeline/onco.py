@@ -549,9 +549,6 @@ def run_triage():
             state["p95"], state["backlog"], state["late"] = p95, backlog, late
 
     meter.create_observable_gauge("onco.app.qos", callbacks=[lambda o: [Observation(state["qos"])]])
-    # The same value under the application QoS contract (docs/scenario.md, section 2):
-    # app_qos{app, domain}, labels from OTEL_RESOURCE_ATTRIBUTES (set by the scenario renderer).
-    meter.create_observable_gauge("app.qos", callbacks=[lambda o: [Observation(state["qos"])]])
     meter.create_observable_gauge("onco.qos.term", callbacks=[
         lambda o: [Observation(v, {"term": k}) for k, v in state["terms"].items()]])
     meter.create_observable_gauge("onco.backlog", callbacks=[lambda o: [Observation(state.get("backlog", 0))]])

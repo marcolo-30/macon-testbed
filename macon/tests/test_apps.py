@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from macon.apps import common, onco, qos_app, ubench
+from macon.apps import common, qos_app, ubench
 from macon.apps.common import RenderError
 
 REPO = common.REPO
@@ -247,48 +247,6 @@ class TestQosApp(unittest.TestCase):
         job = by_kind(objs(qos_app.load_job(a, scenario(), 1, "r")), "Job")["k6-load"]
         self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"],
                          "http://qos-app:8080/work")
-
-
-class TestOnco(unittest.TestCase):
-    def test_placement(self):
-        a = app("onco", "onco", qos={"kind": "simple", "slo_ms": 30000})
-        self.assertEqual(onco.placement(a, scenario())["archive"], "cloud-1")
-        p = onco.placement(a, scenario(clouds=0))
-        self.assertEqual(p["archive"], "fog-1")                    # no cloud: the domain's fog
-        self.assertEqual((p["ingest"], p["scanner"], p["analysis"]), ("edge-1", "edge-1", "fog-1"))
-        b = app("o2", "onco", domain="d2", params={"placement": {"analysis": "cloud-1"}})
-        p = onco.placement(b, scenario())
-        self.assertEqual((p["ingest"], p["broker"], p["analysis"]), ("edge-3", "fog-2", "cloud-1"))
-
-    def test_render(self):
-        a = app("onco", "onco", qos={"kind": "composite", "terms": [
-            {"metric": "latency", "slo_ms": 20000, "weight": 0.5}, {"metric": "throughput", "weight": 0.5}]},
-            params={"analysis_cpu_s": 2})
-        o = objs(onco.render(a, scenario(clouds=0)))
-        deps = by_kind(o, "Deployment")
-        self.assertEqual(set(deps), {f"onco-{c}" for c in onco.COMPONENTS})
-        self.assertEqual(node_of(deps["onco-archive"]), "fog-1")
-        self.assertEqual(deps["onco-analysis"]["spec"]["strategy"], {"type": "Recreate"})
-        self.assertEqual(env_of(deps["onco-analysis"])["ANALYSIS_CPU_S"], "2")
-        self.assertEqual(env_of(deps["onco-triage"])["SLO_S"], "20")
-        self.assertEqual(env_of(deps["onco-triage"])["OTEL_RESOURCE_ATTRIBUTES"],
-                         "k8s.node.name=$(K8S_NODE_NAME),app=onco,domain=d1")
-        self.assertEqual(set(by_kind(o, "Service")), {"onco-broker", "onco-archive"})
-
-    def test_conf_and_load(self):
-        a = app("onco", "onco", load={"profile": "onoff-long", "seed": 2, "scale": 0.5},
-                params={"rate_scale": 2})
-        c = onco.agent_conf(a, scenario())
-        self.assertEqual(list(c["components"])[0], "analysis")
-        self.assertEqual(c["components"]["analysis"]["selector"], "app=onco,component=analysis")
-        m = onco.metrics_conf(a, scenario())
-        self.assertIn('app="onco"', m["offered_cores"]["query"])
-        self.assertIn("onco-analysis-", m["own_cpu_cores"]["query"])
-        o = objs(onco.load_job(a, scenario(), None, None))
-        job = by_kind(o, "Job")["onco-scanner"]
-        env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
-        self.assertEqual((env["SEED"], env["RATE_SCALE"]), ("2", "1"))
-        self.assertEqual(job["spec"]["template"]["spec"]["nodeSelector"], {"continuum/name": "edge-1"})
 
 
 if __name__ == "__main__":

@@ -128,7 +128,7 @@ class Validation(unittest.TestCase):
             sc(apps=[a, dict(a)])
 
     def test_app_type(self):
-        with self.assertRaisesRegex(ScenarioError, "ubench, qos-app, onco"):
+        with self.assertRaisesRegex(ScenarioError, "ubench, qos-app"):
             sc(apps=[{"name": "a1", "type": "web", "domain": "d1", "qos": {"kind": "simple", "slo_ms": 1}}])
 
     def test_load_profile_must_exist(self):
@@ -137,13 +137,13 @@ class Validation(unittest.TestCase):
                       "load": {"profile": "nope"}}])
 
     def test_composite_weights_normalised(self):
-        s = sc(apps=[{"name": "a1", "type": "onco", "domain": "d1", "qos": {"kind": "composite", "terms": [
+        s = sc(apps=[{"name": "a1", "type": "ubench", "domain": "d1", "qos": {"kind": "composite", "terms": [
             {"metric": "latency", "slo_ms": 300, "weight": 3}, {"metric": "errors", "weight": 1}]}}])
         self.assertEqual([t["weight"] for t in s["apps"][0]["qos"]["terms"]], [0.75, 0.25])
 
     def test_composite_latency_needs_slo(self):
         with self.assertRaisesRegex(ScenarioError, "needs slo_ms"):
-            sc(apps=[{"name": "a1", "type": "onco", "domain": "d1",
+            sc(apps=[{"name": "a1", "type": "ubench", "domain": "d1",
                       "qos": {"kind": "composite", "terms": [{"metric": "latency", "weight": 1}]}}])
 
     def test_policy_must_exist(self):

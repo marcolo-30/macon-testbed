@@ -29,7 +29,7 @@ domains:                           # optional; default: one domain per fog (d1 =
   d2: {fogs: [fog-2]}
 apps:
   - name: app1                     # [a-z0-9-]+; namespace = app-<name>
-    type: ubench                   # ubench | qos-app | onco
+    type: ubench                   # ubench | qos-app (onco: branch `onco`)
     domain: d1                     # the domain whose agent manages this app
     spec: apps/ubench/examples/chain-3.yaml   # type-specific (ubench: service graph)
     qos:                           # see section 2
@@ -187,7 +187,7 @@ Each app type declares its components for the agent (`app.conf` format of
 |---|---|---|
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
-| `onco` | The v0.5 oncology pipeline (MQTT) | composite (existing `onco_app_qos`, exposed as `app_qos`) |
+| `onco` | The v0.5 oncology pipeline (MQTT); only on branch `onco` (application-specific work is kept there) | composite (existing `onco_app_qos`, exposed as `app_qos`) |
 
 ## 5. Usage
 

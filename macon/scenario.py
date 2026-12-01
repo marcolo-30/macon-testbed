@@ -13,7 +13,7 @@ from macon import topology
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 FOG_RE = re.compile(r"^fog-([1-9][0-9]*)$")
 
-APP_TYPES = ("ubench", "qos-app", "onco")
+APP_TYPES = ("ubench", "qos-app")
 ARMS = ("none", "reactive")          # proactive arrives in v0.8
 QOS_TERMS = ("latency", "throughput", "errors")
 DEFAULT_RAM_BUDGET_MB = 13000
