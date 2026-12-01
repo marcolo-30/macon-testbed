@@ -19,6 +19,7 @@ application's branch (`onco` for the oncology pipeline).
 | `ml/build_dataset.py` | Replays saved runs (v0.5 onco runs or runs of `macon run`) with the agent's own PromQL every 5 s and labels each row: y = 1 if QoS < qos_min within (t, t + H] |
 | `ml/train_tree.py` | Decision tree vs the trend baseline vs the reactive rule, leave-one-run-out CV; writes the model as `.pkl` and `.json` and aborts unless both agree |
 | `ml/simulate_policy.py` | Replays the policies' decision loop (confirmation, re-arming, reactive fallback, cooldown) on the saved runs, with trees that never saw the run they score |
+| `ml/simulate_placement.py` | Adds where the component is (home or away) and what it costs: SLO violation, migrations and resource (tier price x cores x s), J as in `experiments/cost.json`. Calibrates the cost-based return home (`agent/placement_cost.py`): `w_res` x horizon grid |
 
 ## Workflow for an application
 
@@ -29,11 +30,23 @@ macon run scenarios/<scenario>.yaml            # arms: [none], seeds: [1, 2, ...
 make ml-dataset ML_NAME=<app>-h30 ML_RUNS='<scenario>-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=<component>
 # 3. tree + baselines (pinned image) -> ml/models/tree-<app>-h30.pkl / .json
 make ml-train ML_NAME=<app>-h30
-# 4. what the policies would have done
+# 4. what the policies would have done, and the cost-based return home
 make ml-simulate ML_NAME=<app>-h30
+make ml-placement ML_NAME=<app>-h30
 ```
 
 The agent then runs `proactive_tree` with `{"model": "ml/models/tree-<app>-h30.pkl", "p_min": 0.7}`.
+
+## Going back home: by cost
+
+The proactive policies return a component home only when it is cheaper over the
+next `cost_horizon_s`, migration included (`return_mode: cost`,
+`agent/placement_cost.py`); P(breach at home) comes from the model evaluated as
+if the component ran there. Without it, a proactive move is undone right before
+the burst it anticipated (the old rule only sees that QoS is healthy). Defaults:
+`cost_horizon_s` 60 (about the model horizon) and `w_res` 0.05, from
+`make ml-placement`; the weights express how much a core-second on each tier is
+worth against a second of SLO violation, so they are a choice of the operator.
 
 ## Model files: .pkl and .json
 

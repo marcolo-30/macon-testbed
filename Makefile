@@ -204,7 +204,7 @@ compare:       ## Paired comparison of two experiments (same seeds) -> results/c
 	@docker build -q -t macon-plot tools/plot >/dev/null
 	@docker run --rm --user $$(id -u):$$(id -g) -e A=$(A) -e B=$(B) -e SEED=$(SEED) -v $(CURDIR):/work macon-plot python scripts/compare-runs.py
 
-.PHONY: ml-dataset ml-train ml-test ml-simulate
+.PHONY: ml-dataset ml-train ml-test ml-simulate ml-placement
 
 ##@ Proactive policy (v0.8): breach predictor (per application: name the runs, metrics and component)
 ML_H ?= 30
@@ -219,6 +219,10 @@ ml-train:      ## Tree + baselines, leave-one-run-out -> ml/models/tree-<ML_NAME
 ml-simulate:   ## Replay the policies' decisions on saved runs: make ml-simulate ML_NAME=... [ML_MODEL=ml/models/tree-<ML_NAME>.pkl] [ML_POLICIES=all]
 	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
 	@./ml/train.sh --simulate results/ml/$(ML_NAME).csv --model $(or $(ML_MODEL),ml/models/tree-$(ML_NAME).pkl) --policies $(or $(ML_POLICIES),passive)
+
+ml-placement:  ## Calibrate the cost-based return home (placement replay, w_res x horizon grid): make ml-placement ML_NAME=... [ML_MODEL=...]
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh --placement results/ml/$(ML_NAME).csv --model $(or $(ML_MODEL),ml/models/tree-$(ML_NAME).pkl)
 
 ml-test:       ## Unit tests: features, tree evaluator, proactive policies (in the agent image)
 	@docker run --rm --network none --user $$(id -u):$$(id -g) -v $(CURDIR):/repo:ro -w /repo/agent --entrypoint python macon-agent:latest -m unittest tests.test_predict
