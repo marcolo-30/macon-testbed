@@ -1,0 +1,24 @@
+# chain-3: gateway -> logic -> store (sequential). The CPU-heavy, stateful `logic`
+# starts on the edge next to the gateway, so it saturates the edge's single core
+# first; the agent can move it to a fog or cloud node.
+name: chain-3
+entry: gateway
+qos: {kind: simple, slo_ms: 300}     # default; the scenario's app qos replaces it
+defaults: {workers: 4, timeout_s: 30, restore_ms_per_mib: 10}
+services:
+  gateway:
+    job: {type: cpu, ms: 3}
+    calls: [logic]
+    response_kib: 2
+  logic:
+    job: {type: cpu, ms: 30}
+    calls: [store]
+    state_mib: 64
+    migrable: true
+    tiers: [edge, fog, cloud]
+    tier: edge
+  store:
+    job:
+      - {type: io, kib: 64}
+      - {type: cpu, ms: 5}
+    state_mib: 32
