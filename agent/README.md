@@ -97,7 +97,9 @@ Reactive, with return and hysteresis (see the header of `policies/threshold.py`)
 ## Outputs
 
 **Event log** `$RESULTS_DIR/<RUN_ID>/events.jsonl`, one JSON object per line
-with `t` (UTC) and `run_id`:
+with `t` (UTC) and `run_id`. Every event is also printed on stdout as one line
+`MACON_EVENT <json>`, so a pod's events can be collected with `kubectl logs`.
+With `RESULTS_DIR` set to an empty string (pods) or not writable, stdout only.
 
 | kind | When | Main fields |
 |---|---|---|
@@ -120,10 +122,15 @@ placement and policy as 0, so a stopped agent leaves no stale series.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `XMPP_DOMAIN` | `localhost` | JID domain; the agent connects to this host (`macon.local` in compose, an alias of ejabberd) |
+| `XMPP_DOMAIN` | `localhost` | JID domain (`macon.local` in compose, an alias of ejabberd) |
+| `XMPP_SERVER`, `XMPP_PORT` | the JID domain, `5222` | Host and port to connect to (`host.k3d.internal` from a pod) |
 | `AGENT_USER`, `AGENT_PASSWORD` | `cluster_agent`, `change-me` | XMPP account (auto-registered) |
 | `XMPP_ALLOW_PLAIN` | `1` | Allow SASL PLAIN without TLS (ejabberd in the testbed has no TLS) |
-| `PROMETHEUS_URL` | `http://localhost:9090` | Metrics source |
+| `METRIC_SOURCE` | `prometheus` | Metric source (`backends.py`), or `package.module:Class` implementing `MetricSource.query` |
+| `PROMETHEUS_URL`, `METRIC_TIMEOUT_S` | `http://localhost:9090`, `5` | Prometheus source |
+| `ACTUATOR` | `nodeselector` | How a component moves (`backends.py`): patch the Deployment's nodeSelector to `<NODE_NAME_LABEL>: <target>` and wait for the rollout; or `package.module:Class` implementing `Actuator.move` |
+| `NODE_NAME_LABEL`, `NODE_TIER_LABEL`, `NODE_PARENT_LABEL`, `NODE_PROFILE_LABEL`, `NODE_TYPE_LABEL` | `continuum/name`, `.../tier`, `.../parent`, `.../profile`, `.../type` | Node label keys of the inventory (nodes without the name label are ignored) |
+| `KUBE_AUTH` | `auto` | `auto`: `KUBECONFIG` if set, else the pod's ServiceAccount token (in-cluster), else the default kubeconfig; or force `kubeconfig` / `incluster` |
 | `OTLP_ENDPOINT` | unset (no export) | Collector for the agent's own metrics |
 | `METRICS_EXPORT_S` | `5` | OTLP export interval |
 | `KUBECONFIG` | `../infra/.generated/kubeconfig-continuum.yaml` | Reloaded when its mtime changes |
@@ -132,16 +139,57 @@ placement and policy as 0, so a stopped agent leaves no stale series.
 | `MONITOR_PERIOD_S` | `5` | MAPE period |
 | `COOLDOWN_S` | `20` | Pause after each migration |
 | `ROLLOUT_TIMEOUT_S` | `180` | Migration fails after this |
-| `AGENT_CONFIG_DIR` | script dir | Where `policy.conf`, `metrics.conf`, `policies/` live |
+| `AGENT_CONFIG_DIR` | script dir | Where `policy.conf`, `metrics.conf`, `app.conf` live |
+| `POLICIES_DIR` | `AGENT_CONFIG_DIR/policies` if it exists, else the image's `policies/` | Policy files |
 | `POLICY_CONF`, `METRICS_CONF`, `APP_CONF` | `policy.conf`, `metrics.conf`, `app.conf` | File names inside `AGENT_CONFIG_DIR` (one set per agent when several run) |
 | `OTEL_SERVICE_NAME` | `macon-agent` | `service.name` of the agent's OTLP metrics (label `service_name`) |
-| `RESULTS_DIR`, `RUN_ID` | `../results`, `agent-<UTC time>` | Event log location |
+| `RESULTS_DIR`, `RUN_ID` | `../results`, `agent-<UTC time>` | Event log location (empty `RESULTS_DIR`: stdout only) |
 
 In compose (`make agent-up`) the agent runs as the host user, mounts
 `agent/` read-only as `/config`, `results/` as `/results`, and
 `workloads/.generated/` as `/kube` (a directory mount, so a regenerated
 kubeconfig is seen). It reaches the cluster at
 `https://k3d-continuum-serverlb:6443` on the `macon_default` network.
+
+The settings are parsed in `agentconf.py` (pure functions, tested in
+`tests/test_agentconf.py`); the metric source and the actuator are small
+interfaces in `backends.py`. On a cluster other than the testbed, set the
+label keys, `PROMETHEUS_URL` and the XMPP server; the rest keeps working.
+
+## Running as a pod (scenarios, v0.7)
+
+`macon/agents.py` generates the agents of a scenario (docs/scenario.md, section 3)
+as Kubernetes objects in the namespace `macon-agents`:
+
+| Object | Per | Content |
+|---|---|---|
+| Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`) |
+| Deployment `agent-<cloud>` | cloud (`cloud_agent: true`) | monitor-only (no components, passive), on its cloud node |
+| ConfigMap `agent-<x>-conf` | agent | `app.conf`, `metrics.conf` (from the app plug-in plus node CPU / link RTT) and `policy.conf`, mounted at `/config` (hot reload still works) |
+| ServiceAccount `agent-<x>` | agent | in-cluster auth (no kubeconfig) |
+| ClusterRole `macon-agents-<scenario>` | scenario | get/list nodes and pods (inventory, placement, hosts' pod check) |
+| Role `macon-agent-<x>` in the app namespace | agent with an app | get/list/watch Deployments, patch only the migrable ones |
+| Secret `macon-agents-xmpp` | scenario | one random password per XMPP account (`agent_<x>`, dashes as underscores), registered with `ejabberdctl` on every render; never printed |
+
+Each pod gets `PEERS` (all other agents), `OFFER_NODES` (its domain's nodes;
+cloud agent: its cloud), `AGENT_NODE`, `RUN_ID`, `RESULTS_DIR=""` (events on
+stdout) and the management plane at `host.k3d.internal` (CoreDNS NodeHosts entry
+of k3d): Prometheus `:9090`, ejabberd `:5222` (`XMPP_SERVER`; the JID domain stays
+`macon.local`), OTel Collector `:4317`. The container runs as UID 1000 with a
+read-only root filesystem; requests 50m CPU / 128 Mi, limit 512 Mi (about
+185 Mi in use).
+
+```bash
+python3 -m macon.agents render  scenario.json reactive run1   # Secret values redacted
+python3 -m macon.agents build   [image]                        # docker build + k3d image import
+python3 -m macon.agents deploy  scenario.json reactive run1    # register XMPP, apply, wait
+python3 -m macon.agents collect scenario.json run1 results/run1  # agent-<x>/events.jsonl + agent.log
+python3 -m macon.agents delete  scenario.json                  # objects + XMPP accounts
+```
+
+`macon run` calls `render`, `build` and `collect` itself. Limitation: an agent
+manages one application; a domain with several apps gets an agent for the
+first one (a warning names the others).
 
 ## Multi-agent coordination: Contract Net
 
