@@ -206,17 +206,19 @@ compare:       ## Paired comparison of two experiments (same seeds) -> results/c
 
 .PHONY: ml-dataset ml-train ml-test ml-simulate
 
-##@ Proactive policy (v0.8): breach predictor
-ML_RUNS ?= onco-n10-*-s*
+##@ Proactive policy (v0.8): breach predictor (per application: name the runs, metrics and component)
 ML_H ?= 30
-ml-dataset:    ## Dataset from saved runs -> results/ml/onco-h<ML_H>.csv (read-only Prometheus, cached): make ml-dataset [ML_H=30] [ML_RUNS='onco-n10-*-s*']
-	@python3 ml/build_dataset.py --results results --runs '$(ML_RUNS)' --horizon $(ML_H)
+ml-dataset:    ## Dataset from saved runs -> results/ml/<ML_NAME>.csv: make ml-dataset ML_NAME=ub1-h30 ML_RUNS='e2e-ubench-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=logic [ML_H=30]
+	@[ -n "$(ML_NAME)" ] && [ -n "$(ML_RUNS)" ] && [ -n "$(ML_METRICS)" ] && [ -n "$(ML_COMPONENT)" ] || { echo "set ML_NAME, ML_RUNS, ML_METRICS and ML_COMPONENT"; exit 1; }
+	@python3 ml/build_dataset.py --results results --runs '$(ML_RUNS)' --metrics $(ML_METRICS) --component $(ML_COMPONENT) --horizon $(ML_H) --name $(ML_NAME)
 
-ml-train:      ## Tree + baselines, leave-one-run-out -> ml/models/onco-tree-h<ML_H>.json (pinned image): make ml-train [ML_H=30]
-	@./ml/train.sh results/ml/onco-h$(ML_H).csv
+ml-train:      ## Tree + baselines, leave-one-run-out -> ml/models/tree-<ML_NAME>.pkl/.json (pinned image): make ml-train ML_NAME=...
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh results/ml/$(ML_NAME).csv
 
-ml-simulate:   ## Replay the policies' decision loop on saved runs (passive by default): make ml-simulate [ML_H=30] [ML_POLICIES=all]
-	@./ml/train.sh --simulate results/ml/onco-h$(ML_H).csv --policies $(or $(ML_POLICIES),passive)
+ml-simulate:   ## Replay the policies' decisions on saved runs: make ml-simulate ML_NAME=... [ML_MODEL=ml/models/tree-<ML_NAME>.pkl] [ML_POLICIES=all]
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh --simulate results/ml/$(ML_NAME).csv --model $(or $(ML_MODEL),ml/models/tree-$(ML_NAME).pkl) --policies $(or $(ML_POLICIES),passive)
 
 ml-test:       ## Unit tests: features, tree evaluator, proactive policies (in the agent image)
 	@docker run --rm --network none --user $$(id -u):$$(id -g) -v $(CURDIR):/repo:ro -w /repo/agent --entrypoint python macon-agent:latest -m unittest tests.test_predict

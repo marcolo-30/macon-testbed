@@ -10,7 +10,7 @@
 # What / where / back home: qos_cnp (unchanged).
 # Params: those of proactive_trend, plus model (path; relative paths are tried
 #        against the agent config dir, then its parent, i.e. the repo root;
-#        default ml/models/onco-tree-h30.pkl), p_min (0.7: from ml/simulate_policy.py,
+#        required: no default, a model belongs to one application), p_min (0.7: from ml/simulate_policy.py,
 #        far fewer false moves than 0.5 for almost the same breaches caught),
 #        rearm_p (0.3).
 import importlib.util
@@ -27,7 +27,7 @@ _spec.loader.exec_module(_base)
 
 class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
-                "model": "ml/models/onco-tree-h30.pkl", "p_min": 0.7, "rearm_p": 0.3}
+                "model": None, "p_min": 0.7, "rearm_p": 0.3}
     KIND = "tree"
 
     def __init__(self, agent):
@@ -36,6 +36,8 @@ class CustomPolicy(_base.CustomPolicy):
 
     def model_path(self):
         path = self.param("model")
+        if not path:
+            raise ValueError("proactive_tree needs params.model (a .pkl or .json from ml/train_tree.py)")
         if os.path.isabs(path):
             return path
         config_dir = os.path.dirname(os.path.abspath(self.agent.policies_dir))

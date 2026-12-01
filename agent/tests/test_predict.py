@@ -297,49 +297,64 @@ if __name__ == "__main__":
 
 
 class PickleModel(unittest.TestCase):
-    """The .pkl (scikit-learn) and .json (pure Python) models give the same answer."""
-    MODELS = os.path.join(AGENT_DIR, "..", "ml", "models")
+    """The .pkl (scikit-learn) and .json (pure Python) models give the same answer.
 
-    def setUp(self):
+    Trains a small tree on synthetic rows with ml/train_tree.py's own export and
+    save_pickle, so the check needs no application data."""
+    ML_DIR = os.path.join(AGENT_DIR, "..", "ml")
+
+    @classmethod
+    def setUpClass(cls):
         try:
             import sklearn  # noqa: F401
         except ImportError:
-            self.skipTest("scikit-learn not installed (agent/requirements-ml.txt)")
-        if not os.path.exists(os.path.join(self.MODELS, "onco-tree-h30.pkl")):
-            self.skipTest("ml/models not mounted")
+            raise unittest.SkipTest("scikit-learn not installed (agent/requirements-ml.txt)")
+        if not os.path.exists(os.path.join(cls.ML_DIR, "train_tree.py")):
+            raise unittest.SkipTest("ml/ not available (run with the repo mounted)")
+        import random
+        sys.path.insert(0, cls.ML_DIR)
+        import train_tree
+        names = list(pf.FEATURE_NAMES)
+        rnd = random.Random(7)
+        rows = [{n: rnd.uniform(0, 2) for n in names} for _ in range(600)]
+        y = [int(r["load_ratio"] > 0.9 and r["arrivals_slope_30"] > 0.5 or r["cpu_util"] > 1.6) for r in rows]
+        tree = train_tree.make_tree(3, 20).fit(train_tree.matrix(rows, names), y)
+        cls.tmp = tempfile.mkdtemp()
+        js = train_tree.export(tree, names, 30.0, 0.8, {"synthetic": True})
+        cls.json_path = os.path.join(cls.tmp, "t.json")
+        with open(cls.json_path, "w") as f:
+            json.dump(js, f)
+        cls.pkl_path = os.path.join(cls.tmp, "t.pkl")
+        train_tree.save_pickle(tree, names, 30.0, 0.8, {"synthetic": True}, cls.pkl_path)
 
     def test_same_probability_decision_and_path(self):
         import random
         from predict_tree import SklearnTreeModel, load_model
-        for name in ("onco-tree-h30", "onco-tree-h60"):
-            pkl = load_model(os.path.join(self.MODELS, name + ".pkl"))
-            js = load_model(os.path.join(self.MODELS, name + ".json"))
-            self.assertIsInstance(pkl, SklearnTreeModel)
-            self.assertEqual(pkl.features, js.features)
-            self.assertEqual(pkl.horizon_s, js.horizon_s)
-            # values around every split threshold, so every leaf is reached
-            th = {}
-            for n in js.nodes:
-                if not n.get("leaf"):
-                    th.setdefault(n["feature"], []).append(n["threshold"])
-            rnd = random.Random(1)
-            leaves = set()
-            for _ in range(3000):
-                f = {}
-                for feat in js.features:
-                    t = rnd.choice(th.get(feat, [0.5]))
-                    f[feat] = t + rnd.uniform(-1, 1) * (abs(t) + 0.1)
-                p1, path1 = pkl.explain(f)
-                p2, path2 = js.explain(f)
-                self.assertLess(abs(p1 - p2), 1e-4)          # JSON rounds leaf p to 4 decimals
-                self.assertEqual(p1 >= 0.5, p2 >= 0.5)
-                self.assertEqual([s.split(" (")[0] for s in path1], [s.split(" (")[0] for s in path2])
-                leaves.add(tuple(s.split(" (")[0] for s in path2))
-            leaf_count = sum(1 for n in js.nodes if n.get("leaf"))
-            self.assertEqual(len(leaves), leaf_count, f"{name}: not every leaf was exercised")
+        pkl, js = load_model(self.pkl_path), load_model(self.json_path)
+        self.assertIsInstance(pkl, SklearnTreeModel)
+        self.assertEqual(pkl.features, js.features)
+        self.assertEqual(pkl.horizon_s, js.horizon_s)
+        th = {}
+        for n in js.nodes:                       # values around every split threshold
+            if not n.get("leaf"):
+                th.setdefault(n["feature"], []).append(n["threshold"])
+        rnd, leaves = random.Random(1), set()
+        for _ in range(3000):
+            f = {}
+            for feat in js.features:
+                t = rnd.choice(th.get(feat, [0.5]))
+                f[feat] = t + rnd.uniform(-1, 1) * (abs(t) + 0.1)
+            p1, path1 = pkl.explain(f)
+            p2, path2 = js.explain(f)
+            self.assertLess(abs(p1 - p2), 1e-4)          # JSON rounds leaf p to 4 decimals
+            for p_min in (0.3, 0.5, 0.7):
+                if abs(p1 - p_min) > 1e-4:
+                    self.assertEqual(p1 >= p_min, p2 >= p_min)
+            self.assertEqual([s.split(" (")[0] for s in path1], [s.split(" (")[0] for s in path2])
+            leaves.add(tuple(s.split(" (")[0] for s in path2))
+        self.assertEqual(len(leaves), sum(1 for n in js.nodes if n.get("leaf")))
 
     def test_missing_feature(self):
         from predict_tree import load_model
-        pkl = load_model(os.path.join(self.MODELS, "onco-tree-h30.pkl"))
         with self.assertRaises(ValueError):
-            pkl.predict_proba({})
+            load_model(self.pkl_path).predict_proba({})

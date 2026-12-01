@@ -22,9 +22,13 @@ Passive runs are used as they are.
 The replayed inputs of each run are cached in <out-dir>/inputs/<run>.json.gz,
 so the dataset can be rebuilt without Prometheus (--offline).
 
+Runs: directories with an onco-summary.json (v0.5 onco runs) or a manifest.json
+with "times" (runs of `macon run`: window load_start..end, arm as policy, agent
+events in <run>/agent-*/events.jsonl).
+
 Usage (from the repo root):
-  python3 ml/build_dataset.py --results /path/to/results \\
-      --runs 'onco-n10-*-s*' --out-dir /path/to/results/ml --name onco-h60
+  python3 ml/build_dataset.py --results results --runs '<run glob>' \\
+      --metrics <agent metrics conf> --component <migrable component> --name <dataset> [--horizon 30]
 """
 import argparse
 import csv
@@ -61,27 +65,39 @@ def prom(url, path, **params):
     return body["data"]["result"]
 
 
+def is_run(run_dir):
+    if os.path.exists(os.path.join(run_dir, "onco-summary.json")):
+        return True
+    path = os.path.join(run_dir, "manifest.json")
+    return os.path.exists(path) and "times" in json.load(open(path))
+
+
 def run_info(run_dir):
-    """policy, seed, start, end, migration plans of a saved run."""
+    """policy, seed, start, end, migration plans of a saved run (onco or macon run)."""
     name = os.path.basename(run_dir.rstrip("/"))
-    summary = json.load(open(os.path.join(run_dir, "onco-summary.json")))
     manifest = {}
     if os.path.exists(os.path.join(run_dir, "manifest.json")):
         manifest = json.load(open(os.path.join(run_dir, "manifest.json")))
+    if os.path.exists(os.path.join(run_dir, "onco-summary.json")):
+        summary = json.load(open(os.path.join(run_dir, "onco-summary.json")))
+        start_utc, end_utc = summary["start_utc"], summary["end_utc"]
+    else:                                                  # macon run
+        times = manifest["times"]
+        start_utc, end_utc = times["load_start"]["utc"], times["end"]["utc"]
     m = re.search(r"-(passive|[a-z_]+)-s(\d+)$", name)
-    policy = manifest.get("policy") or (m.group(1) if m else "unknown")
+    policy = manifest.get("policy") or manifest.get("arm") or (m.group(1) if m else "unknown")
     seed = manifest.get("seed") or (int(m.group(2)) if m else None)
     plans = []
-    events = os.path.join(run_dir, "events.jsonl")
-    if os.path.exists(events):
-        for line in open(events):
-            if line.strip():
-                e = json.loads(line)
-                if e.get("kind") == "migration_planned":
-                    plans.append(ts(e["t"]))
+    for events in [os.path.join(run_dir, "events.jsonl")] + glob.glob(os.path.join(run_dir, "agent-*", "events.jsonl")):
+        if os.path.exists(events):
+            for line in open(events):
+                if line.strip():
+                    e = json.loads(line)
+                    if e.get("kind") == "migration_planned":
+                        plans.append(ts(e["t"]))
     return {"run": name, "policy": policy, "seed": seed, "profile": manifest.get("profile"),
-            "start": ts(summary["start_utc"]), "end": ts(summary["end_utc"]),
-            "start_utc": summary["start_utc"], "end_utc": summary["end_utc"], "plans": plans}
+            "start": ts(start_utc), "end": ts(end_utc),
+            "start_utc": start_utc, "end_utc": end_utc, "plans": sorted(plans)}
 
 
 def replay(info, metrics, component, url):
@@ -171,28 +187,28 @@ def git_sha():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--results", default="results", help="results directory with the saved runs")
-    ap.add_argument("--runs", nargs="+", default=["onco-n10-*-s*"], help="run dir globs inside --results")
-    ap.add_argument("--metrics", default=os.path.join(HERE, "..", "agent", "metrics-onco-proactive.conf"))
-    ap.add_argument("--component", default="analysis", help="migrable component whose node is followed")
+    ap.add_argument("--runs", nargs="+", required=True, help="run dir globs inside --results")
+    ap.add_argument("--metrics", required=True, help="the agent's metrics conf for this app "
+                    "(needs the entries of predict_features: app_qos, arrivals_per_min, ...)")
+    ap.add_argument("--component", required=True, help="migrable component whose node is followed")
     ap.add_argument("--horizon", type=float, default=60.0, help="label horizon H (s)")
     ap.add_argument("--qos-min", type=float, default=0.8)
     ap.add_argument("--out-dir", default=None, help="default: <results>/ml")
-    ap.add_argument("--name", default=None, help="dataset name (default onco-h<H>)")
+    ap.add_argument("--name", required=True, help="dataset name: <out-dir>/<name>.csv and .json")
     ap.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     ap.add_argument("--offline", action="store_true", help="use only the cached inputs")
     ap.add_argument("--refresh", action="store_true", help="query Prometheus even if cached")
     a = ap.parse_args()
 
     out_dir = a.out_dir or os.path.join(a.results, "ml")
-    name = a.name or f"onco-h{int(a.horizon)}"
+    name = a.name
     metrics = json.load(open(a.metrics))
     missing = [n for n in NEEDED if n not in metrics]
     if missing:
         sys.exit(f"ABORTED: {a.metrics} lacks {missing}")
-    dirs = sorted({d for g in a.runs for d in glob.glob(os.path.join(a.results, g))
-                   if os.path.exists(os.path.join(d, "onco-summary.json"))})
+    dirs = sorted({d for g in a.runs for d in glob.glob(os.path.join(a.results, g)) if is_run(d)})
     if not dirs:
-        sys.exit(f"ABORTED: no run with onco-summary.json matches {a.runs} in {a.results}")
+        sys.exit(f"ABORTED: no run (onco-summary.json or macon manifest.json) matches {a.runs} in {a.results}")
     os.makedirs(os.path.join(out_dir, "inputs"), exist_ok=True)
 
     all_rows, sources = [], []

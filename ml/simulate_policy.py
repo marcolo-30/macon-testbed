@@ -23,7 +23,7 @@ proactive action before them (and how early). Use passive runs (default) so the
 future was not changed by an agent.
 
 Run in the pinned training image (ml/train.sh does the same):
-  python ml/simulate_policy.py --data results/ml/onco-h30.csv [--policies passive]
+  python ml/simulate_policy.py --data results/ml/<dataset>.csv --model ml/models/<model>.pkl [--policies passive]
 """
 import argparse
 import json
@@ -122,9 +122,9 @@ def summarize(name, runs, acts, horizon):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", required=True, help="dataset CSV (its .json next to it)")
-    ap.add_argument("--model", default=None, help="deployed model (.pkl or .json): its settings "
+    ap.add_argument("--model", required=True, help="deployed model (.pkl or .json): its settings "
                     "(depth, min leaf) are used for the leave-one-run-out trees, and it is also "
-                    "replayed in-sample for reference (default ml/models/onco-tree-h<H>.pkl)")
+                    "replayed in-sample for reference")
     ap.add_argument("--policies", default="passive", help="runs to replay, by policy column "
                     "(comma list, or 'all')")
     ap.add_argument("--sustain", type=int, default=3)
@@ -136,7 +136,7 @@ def main():
     horizon, qos_min = float(meta["horizon_s"]), float(meta["qos_min"])
     names = list(pf.FEATURE_NAMES)
     rows = load(a.data)
-    model_path = a.model or os.path.join(HERE, "models", f"onco-tree-h{int(horizon)}.pkl")
+    model_path = a.model
     deployed = load_model(model_path)
     trained = getattr(deployed, "bundle", getattr(deployed, "model", {})).get("trained", {})
     depth, leaf = int(trained.get("max_depth", 3)), int(trained.get("min_samples_leaf", 20))
