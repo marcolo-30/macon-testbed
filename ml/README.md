@@ -154,6 +154,50 @@ Reading: in this application a breach is predicted by **a fast rise in
 arrivals while the offered load approaches the node's capacity**; the QoS
 trend itself reacts later (the trend baseline's 10 s lead vs 15 s).
 
+## Model files: .pkl and .json
+
+`ml/train_tree.py` writes the same tree twice: `ml/models/onco-tree-h30.pkl`
+(scikit-learn, joblib; what `proactive_tree` loads by default) and
+`ml/models/onco-tree-h30.json` (pure-Python evaluator, no scikit-learn). Training
+aborts unless both give the same probability within the JSON rounding (1e-4)
+and the same decision at every threshold; `agent/tests/test_predict.py`
+(`PickleModel`) checks the same in the agent image (same probability, decision
+and decision path over 3000 samples reaching every leaf).
+
+- The agent image installs `agent/requirements-ml.txt`, the exact versions of
+  `ml/requirements.txt`: a pickle loads reliably only with the versions that
+  wrote it (the agent warns if they differ). Image size 546 MB -> 901 MB.
+- Loading a pickle runs code: load only models you trained or trust. The JSON
+  file is the safe alternative (`"model": "ml/models/onco-tree-h30.json"`).
+
+## What the policies would have done (offline replay)
+
+`make ml-simulate` (`ml/simulate_policy.py`) replays the WHEN loop of the
+policies cycle by cycle on the saved runs: confirmation cycles, re-arming,
+reactive fallback (3 cycles below 0.8) and a 25 s block after every action
+(COOLDOWN_S 20 + migration). The tree that scores a run was trained on the other
+runs only. The replay counts decisions, not outcomes (it cannot know how QoS
+would have changed after a move); "useful" = QoS really fell below 0.8 within
+H = 30 s of the proactive move. Passive runs (10), 36 breach onsets:
+
+| Policy | Migrations/run | Proactive/run | Useful (%) | False proactive /h | Breaches with a proactive move before (%) | Median lead (s) |
+|---|---|---|---|---|---|---|
+| reactive (qos_threshold) | 8.6 | 0 | - | 0 | 0 | - |
+| trend W30 A60, confirm 1 | 13.0 | 4.9 | 65 | 15.8 | 78 | 10 |
+| trend W30 A60, confirm 2 | 11.0 | 2.9 | 72 | 7.4 | 58 | 10 |
+| tree p >= 0.5, confirm 1 | 13.3 | 4.7 | 53 | 20.4 | 67 | 15 |
+| **tree p >= 0.7, confirm 1** | 11.1 | 3.0 | **77** | **6.5** | **61** | 10 |
+| tree p >= 0.7, confirm 3 | 9.1 | 0.7 | 86 | 0.9 | 17 | 5 |
+
+The default threshold of `proactive_tree` is now **p_min = 0.7**: a third of the
+false moves of 0.5 for almost the same share of breaches anticipated. With all
+20 runs the picture is the same (tree p >= 0.7: 72 % useful, 6.9 false/h, 57 %
+of breaches anticipated). Absolute migration counts are high because in a
+passive run nothing fixes the saturation, so the reactive rule fires again after
+every cooldown; compare policies with each other, not with real runs. The lead
+is short (median 10 s): the gain to expect online is a smaller dip, not an
+avoided one.
+
 ## Limitations
 
 - Few runs (20), one application (onco), one load profile (`onoff-long`,

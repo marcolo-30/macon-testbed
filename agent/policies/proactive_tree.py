@@ -1,19 +1,22 @@
 # proactive_tree.py - proactive_trend whose prediction is a small decision tree.
 #
 # When:  the features of predict_features.compute() (the same code that built the
-#        training set) go through the tree in `model` (JSON, agent/predict_tree.py
-#        format, trained by ml/train_tree.py; no scikit-learn here). The policy acts
+#        training set) go through the tree in `model`, trained by ml/train_tree.py:
+#        a .pkl (scikit-learn, default; needs agent/requirements-ml.txt) or the
+#        same tree as .json (pure Python). See agent/predict_tree.py. The policy acts
 #        when P(QoS < qos_min within the model horizon) >= p_min for `confirm`
 #        cycles while QoS is still >= qos_min, then is disarmed until P < rearm_p.
 #        Reactive fallback as in proactive_trend.
 # What / where / back home: qos_cnp (unchanged).
 # Params: those of proactive_trend, plus model (path; relative paths are tried
 #        against the agent config dir, then its parent, i.e. the repo root;
-#        default ml/models/onco-tree-h30.json), p_min (0.5), rearm_p (0.3).
+#        default ml/models/onco-tree-h30.pkl), p_min (0.7: from ml/simulate_policy.py,
+#        far fewer false moves than 0.5 for almost the same breaches caught),
+#        rearm_p (0.3).
 import importlib.util
 import os
 
-from predict_tree import TreeModel
+from predict_tree import load_model
 
 _spec = importlib.util.spec_from_file_location(
     "macon_policy_proactive_trend_base", os.path.join(os.path.dirname(__file__), "proactive_trend.py"))
@@ -24,7 +27,7 @@ _spec.loader.exec_module(_base)
 
 class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
-                "model": "ml/models/onco-tree-h30.json", "p_min": 0.5, "rearm_p": 0.3}
+                "model": "ml/models/onco-tree-h30.pkl", "p_min": 0.7, "rearm_p": 0.3}
     KIND = "tree"
 
     def __init__(self, agent):
@@ -43,7 +46,7 @@ class CustomPolicy(_base.CustomPolicy):
 
     def predict(self, feats):
         if self.model is None:            # params are set after __init__: load lazily
-            self.model = TreeModel.load(self.model_path())
+            self.model = load_model(self.model_path())
             print(f"[Analyze] proactive_tree: model {self.model_path()} "
                   f"(horizon {self.model.horizon_s} s, {len(self.model.nodes)} nodes)")
         p, path = self.model.explain(feats)

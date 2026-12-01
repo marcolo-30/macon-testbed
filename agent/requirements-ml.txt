@@ -1,0 +1,9 @@
+# Only for proactive_tree with a .pkl model: the same versions as ml/requirements.txt (training),
+# because a pickled scikit-learn model loads reliably only with the versions that wrote it.
+cloudpickle==3.1.3
+joblib==1.6.0
+narwhals==2.30.0
+numpy==2.5.5
+scikit-learn==1.9.1
+scipy==1.18.1
+threadpoolctl==3.8.0

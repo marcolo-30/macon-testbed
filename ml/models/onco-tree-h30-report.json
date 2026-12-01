@@ -61,7 +61,9 @@
     "if": "arrivals_slope_30 <= 6.25 AND load_ratio <= 1.09 AND since_load_change_s <= 87.5"
    }
   ],
-  "max_abs_diff_vs_sklearn": 4.482758620688587e-05
+  "max_abs_diff_vs_sklearn": 4.482758620688587e-05,
+  "pkl": "onco-tree-h30.pkl",
+  "max_abs_diff_pkl_vs_json": 4.482758620688587e-05
  },
  "results": {
   "reactive": {

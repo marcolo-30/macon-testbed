@@ -1,4 +1,14 @@
-"""Decision-tree evaluator for the proactive policy: pure Python, no scikit-learn.
+"""Decision-tree models for the proactive policy.
+
+load_model(path) picks the loader by extension:
+  .pkl   scikit-learn tree saved by ml/train_tree.py with joblib (format
+         "macon-tree-pkl/1"); needs scikit-learn in the agent (requirements-ml.txt,
+         same versions as training). Loading a pickle runs code: load only models
+         you trained or trust.
+  .json  the same tree exported to JSON, evaluated in pure Python (format
+         "macon-tree/1", below); no scikit-learn needed.
+Both give the same probabilities (checked by ml/train_tree.py) and the same
+explain() path.
 
 Model file (written by ml/train_tree.py), format "macon-tree/1":
 
@@ -16,6 +26,7 @@ horizon_s) among the training rows that reached it, and n = how many.
 import json
 
 FORMAT = "macon-tree/1"
+PKL_FORMAT = "macon-tree-pkl/1"
 
 
 class TreeModel:
@@ -70,3 +81,59 @@ class TreeModel:
         """(probability, ["feature <= threshold (value)", ...]) along the decision path."""
         leaf, path = self._walk(features)
         return float(leaf["p"]), path
+
+
+class SklearnTreeModel:
+    """A fitted scikit-learn DecisionTreeClassifier with the TreeModel interface."""
+
+    def __init__(self, bundle):
+        if bundle.get("format") != PKL_FORMAT:
+            raise ValueError(f"unknown model format {bundle.get('format')!r}, expected {PKL_FORMAT}")
+        self.bundle = bundle
+        self.estimator = bundle["estimator"]
+        self.features = list(bundle["features"])
+        self.horizon_s = bundle.get("horizon_s")
+        self.qos_min = bundle.get("qos_min")
+        self.versions = bundle.get("versions", {})
+        classes = list(self.estimator.classes_)
+        self.pos = classes.index(1) if 1 in classes else None
+        self.nodes = range(self.estimator.tree_.node_count)     # for logs: number of nodes
+
+    @classmethod
+    def load(cls, path):
+        import joblib
+        import sklearn
+        model = cls(joblib.load(path))
+        trained = model.versions.get("scikit-learn")
+        if trained and trained != sklearn.__version__:
+            print(f"[warn] {path}: trained with scikit-learn {trained}, running {sklearn.__version__}")
+        return model
+
+    def _row(self, features):
+        missing = [n for n in self.features if features.get(n) is None]
+        if missing:
+            raise ValueError(f"feature {missing[0]!r} missing")
+        return [[float(features[n]) for n in self.features]]
+
+    def predict_proba(self, features):
+        if self.pos is None:
+            return 0.0
+        return float(self.estimator.predict_proba(self._row(features))[0][self.pos])
+
+    def explain(self, features):
+        row = self._row(features)[0]
+        t, i, path = self.estimator.tree_, 0, []
+        while t.children_left[i] != -1:
+            name, th = self.features[t.feature[i]], float(t.threshold[i])
+            value = row[t.feature[i]]
+            go_left = value <= th
+            path.append(f"{name} {'<=' if go_left else '>'} {th:g} ({value:.3g})")
+            i = t.children_left[i] if go_left else t.children_right[i]
+        return self.predict_proba(features), path
+
+
+def load_model(path):
+    """TreeModel for .json, SklearnTreeModel for .pkl."""
+    if str(path).endswith(".pkl"):
+        return SklearnTreeModel.load(path)
+    return TreeModel.load(path)

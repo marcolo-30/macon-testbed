@@ -294,3 +294,52 @@ class Policies(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PickleModel(unittest.TestCase):
+    """The .pkl (scikit-learn) and .json (pure Python) models give the same answer."""
+    MODELS = os.path.join(AGENT_DIR, "..", "ml", "models")
+
+    def setUp(self):
+        try:
+            import sklearn  # noqa: F401
+        except ImportError:
+            self.skipTest("scikit-learn not installed (agent/requirements-ml.txt)")
+        if not os.path.exists(os.path.join(self.MODELS, "onco-tree-h30.pkl")):
+            self.skipTest("ml/models not mounted")
+
+    def test_same_probability_decision_and_path(self):
+        import random
+        from predict_tree import SklearnTreeModel, load_model
+        for name in ("onco-tree-h30", "onco-tree-h60"):
+            pkl = load_model(os.path.join(self.MODELS, name + ".pkl"))
+            js = load_model(os.path.join(self.MODELS, name + ".json"))
+            self.assertIsInstance(pkl, SklearnTreeModel)
+            self.assertEqual(pkl.features, js.features)
+            self.assertEqual(pkl.horizon_s, js.horizon_s)
+            # values around every split threshold, so every leaf is reached
+            th = {}
+            for n in js.nodes:
+                if not n.get("leaf"):
+                    th.setdefault(n["feature"], []).append(n["threshold"])
+            rnd = random.Random(1)
+            leaves = set()
+            for _ in range(3000):
+                f = {}
+                for feat in js.features:
+                    t = rnd.choice(th.get(feat, [0.5]))
+                    f[feat] = t + rnd.uniform(-1, 1) * (abs(t) + 0.1)
+                p1, path1 = pkl.explain(f)
+                p2, path2 = js.explain(f)
+                self.assertLess(abs(p1 - p2), 1e-4)          # JSON rounds leaf p to 4 decimals
+                self.assertEqual(p1 >= 0.5, p2 >= 0.5)
+                self.assertEqual([s.split(" (")[0] for s in path1], [s.split(" (")[0] for s in path2])
+                leaves.add(tuple(s.split(" (")[0] for s in path2))
+            leaf_count = sum(1 for n in js.nodes if n.get("leaf"))
+            self.assertEqual(len(leaves), leaf_count, f"{name}: not every leaf was exercised")
+
+    def test_missing_feature(self):
+        from predict_tree import load_model
+        pkl = load_model(os.path.join(self.MODELS, "onco-tree-h30.pkl"))
+        with self.assertRaises(ValueError):
+            pkl.predict_proba({})

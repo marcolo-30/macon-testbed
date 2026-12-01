@@ -22,8 +22,9 @@ Metrics:
     reactive rule fires 10 s after); false alarms = alarm episodes (rising edges)
     with no breach in the next H, per hour.
 
-Outputs: the tree trained on all runs as JSON (agent/predict_tree.py format),
-a JSON report, and a Markdown table on stdout.
+Outputs: the tree trained on all runs as a pickle (.pkl, joblib; what the agent
+loads by default) and as JSON (agent/predict_tree.py format, pure Python), both
+checked to give the same probabilities, a JSON report, and a Markdown table.
 
 Run (pinned image and deps, see ml/README.md):
   python ml/train_tree.py --data results/ml/onco-h60.csv --model ml/models/onco-tree-h60.json
@@ -41,7 +42,7 @@ from sklearn.tree import DecisionTreeClassifier
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "agent"))
 import predict_features as pf  # noqa: E402
-from predict_tree import FORMAT, TreeModel  # noqa: E402
+from predict_tree import FORMAT, PKL_FORMAT, TreeModel, load_model  # noqa: E402
 
 STEP = 5.0
 FRESH_S = 30.0          # an onset counts as an event after >= 30 s of good QoS
@@ -156,6 +157,18 @@ def export(model, names, horizon, qos_min, meta):
             "nodes": nodes, "trained": meta}
 
 
+def save_pickle(estimator, names, horizon, qos_min, meta, path):
+    """The fitted scikit-learn tree plus what the agent needs to use it."""
+    import joblib
+    import numpy
+    import sklearn
+    bundle = {"format": PKL_FORMAT, "estimator": estimator, "features": list(names),
+              "horizon_s": horizon, "qos_min": qos_min, "trained": meta,
+              "versions": {"scikit-learn": sklearn.__version__, "numpy": numpy.__version__,
+                           "joblib": joblib.__version__}}
+    joblib.dump(bundle, path)
+
+
 def rules(model_json):
     """Leaves as plain-language rules, highest probability first."""
     out, nodes = [], model_json["nodes"]
@@ -191,6 +204,7 @@ def main():
     ap.add_argument("--data", required=True, help="CSV from ml/build_dataset.py (its .json next to it)")
     ap.add_argument("--model", required=True, help="output tree JSON")
     ap.add_argument("--report", default=None, help="output report JSON (default: next to --model)")
+    ap.add_argument("--pkl", default=None, help="output pickle (default: --model with .pkl)")
     ap.add_argument("--depth", type=int, default=3)
     ap.add_argument("--min-leaf", type=int, default=20)
     ap.add_argument("--p", type=float, default=0.5, help="tree alarm when P(breach) >= p")
@@ -251,6 +265,17 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(a.model)), exist_ok=True)
     with open(a.model, "w") as f:
         json.dump(model_json, f, indent=1)
+    pkl = a.pkl or os.path.splitext(a.model)[0] + ".pkl"
+    save_pickle(final, names, horizon, qos_min, model_json["trained"], pkl)
+    loaded = load_model(pkl)
+    pairs = [(loaded.predict_proba({n: r[n] for n in names}), tm.predict_proba({n: r[n] for n in names}))
+             for r in rows]
+    worst_pkl = max(abs(x - y) for x, y in pairs)
+    if worst_pkl > 1e-4:                       # the JSON keeps leaf p rounded to 4 decimals
+        sys.exit(f"ABORTED: pickle and JSON trees differ by {worst_pkl}")
+    for p_min in (0.3, 0.5, 0.6, 0.7, a.p):
+        if any((x >= p_min) != (y >= p_min) for x, y in pairs):
+            sys.exit(f"ABORTED: pickle and JSON trees decide differently at p_min {p_min}")
     importances = sorted(((float(v), n) for v, n in zip(final.feature_importances_, names) if v > 0), reverse=True)
     report = {"dataset": meta["dataset"], "horizon_s": horizon, "qos_min": qos_min,
               "rows": len(rows), "rows_qos_ok": len(ok), "positives_qos_ok": int(sum(r["y"] for r in ok)),
@@ -259,7 +284,8 @@ def main():
                        "leaves": sum(1 for n in model_json["nodes"] if n.get("leaf")),
                        "importances": {n: round(v, 3) for v, n in importances},
                        "rules": [{"p": p, "n": n, "if": c} for p, n, c in rules(model_json)],
-                       "max_abs_diff_vs_sklearn": worst},
+                       "max_abs_diff_vs_sklearn": worst, "pkl": os.path.basename(pkl),
+                       "max_abs_diff_pkl_vs_json": worst_pkl},
               "results": results, "tree_sensitivity": sens}
     report_path = a.report or os.path.splitext(a.model)[0] + "-report.json"
     with open(report_path, "w") as f:

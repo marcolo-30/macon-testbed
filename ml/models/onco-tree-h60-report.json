@@ -62,7 +62,9 @@
     "if": "arrivals_slope_30 > -13.9 AND qos_slope_60 > 0.25 AND qos_slope_30 > 0.175"
    }
   ],
-  "max_abs_diff_vs_sklearn": 3.9622641509362566e-05
+  "max_abs_diff_vs_sklearn": 3.9622641509362566e-05,
+  "pkl": "onco-tree-h60.pkl",
+  "max_abs_diff_pkl_vs_json": 3.9622641509362566e-05
  },
  "results": {
   "reactive": {

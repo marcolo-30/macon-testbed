@@ -4,8 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-ml.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-ml.txt
 
 # Code and the bundled policies. policy.conf, metrics.conf and app.conf are mounted
 # (AGENT_CONFIG_DIR: the host's agent/ dir in compose, a ConfigMap in a pod) so
