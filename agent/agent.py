@@ -94,7 +94,7 @@ def log_event(kind, **fields):
 class Telemetry:
     """Agent metrics over OTLP -> Collector -> Prometheus (labels: run_id, service_name).
 
-    macon_app_placement{continuum_node,component}  1 where each component runs, 0 elsewhere
+    macon_app_placement{continuum_node,component,app,migrable}  1 where each component runs, 0 elsewhere
     macon_agent_policy{policy}           1 for the active policy
     macon_migrations_total{policy,result}  result = ok | failed
     macon_last_migration_seconds{policy}   duration of the last successful migration
@@ -180,7 +180,9 @@ class Telemetry:
         from opentelemetry.metrics import Observation
         agent = self.agent
         return [Observation(1 if agent.placement.get(comp) == name and not self.stopped else 0,
-                            {"continuum_node": name, "component": comp})
+                            {"continuum_node": name, "component": comp,
+                             "app": getattr(agent, "app_name", "") or "",
+                             "migrable": "true" if agent.components[comp].get("migrable") else "false"})
                 for comp in agent.components for name in agent.nodes]
 
     def _policy(self, options):
@@ -501,12 +503,14 @@ class ClusterAgent(spade.agent.Agent):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 conf = json.load(f)
+            self.app_name = conf.get("name", "")
             comps = conf["components"]
             for name, spec in comps.items():
                 spec.setdefault("deployment", name)
                 spec.setdefault("selector", f"app={spec['deployment']}")
                 spec.setdefault("migrable", False)
             return comps
+        self.app_name = self.deployment
         return {"app": {"deployment": self.deployment, "selector": self.pod_label_selector,
                         "migrable": True}}
 
