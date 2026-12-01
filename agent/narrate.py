@@ -26,12 +26,25 @@ REFUSE_REASON = {
     "no_cpu_metric": "it has no CPU measurement yet",
     "deadline_passed": "the request arrived too late",
     "no_offer_nodes": "it has no nodes to offer",
+    "host_stopping": "it is shutting down",
 }
 RELEASE_REASON = {
     "released": "the component left",
     "rejected": "the offer was not chosen",
     "expired": "the offer was never confirmed",
     "failure": "the migration failed",
+    "lease_expired": "the agent using it stopped renewing the contract",
+    "component_gone": "the component is no longer running there",
+    "component_moved": "the component moved elsewhere",
+    "holder_stopped": "the agent using it stopped",
+    "host_stopped": "this agent is stopping",
+}
+FAILURE_REASON = {
+    "migration_failed": "the move failed",
+    "reservation_expired": "the offer had already expired",
+    "host_stopped": "it is stopping and cancels the reservation",
+    "unknown_contract": "it has no contract for it",
+    "component_gone": "the component is no longer running there, so the contract ends",
 }
 
 
@@ -52,11 +65,19 @@ def columns(kind, f, me, nodes):
     from/to node (migrations). Empty for other events."""
     if kind == "cnp_msg" and f.get("dir") == "out":
         b = f.get("body") or {}
+        if b.get("result") == "renew":                   # lease keep-alive: not shown
+            return {}
+        message = MESSAGE.get(f.get("performative"), f.get("performative"))
+        if b.get("event") == "capacity_freed":
+            message = "Capacity freed"
+        reason = b.get("reason")
+        detail = (REFUSE_REASON.get(reason) or FAILURE_REASON.get(reason)
+                  or RELEASE_REASON.get(reason) or reason or "")
         return {"who": me, "to_whom": agent_name(f.get("peer")),
-                "message": MESSAGE.get(f.get("performative"), f.get("performative")),
+                "message": message,
                 "about": b.get("component") or "",
                 "node": node_name(b.get("node"), nodes) if b.get("node") else "",
-                "detail": REFUSE_REASON.get(b.get("reason"), b.get("reason") or "")}
+                "detail": detail}
     if kind in ("migration_done", "migration_failed"):
         return {"who": me, "about": f.get("component") or "",
                 "from_node": node_name(f.get("origin"), nodes),
@@ -116,12 +137,26 @@ def describe(kind, f, me, nodes):
         if p == "accept-proposal":
             return f"{me} accepts {peer}'s offer: {comp} will move to {n(b.get('node'))}"
         if p == "reject-proposal":
+            if b.get("reason") == "initiator_stopped":
+                return f"{me} is stopping and turns down {peer}'s offer of {n(b.get('node'))}"
             return f"{me} turns down {peer}'s offer of {n(b.get('node'))} (not chosen)"
         if p == "inform":
+            if b.get("result") == "renew":           # lease keep-alive every few seconds
+                return None
+            if b.get("event") == "capacity_freed":
+                return (f"{me} tells {peer} that {n(b.get('node'))} has room again "
+                        f"({b.get('cores') or 0:.1f} cores freed)")
             return f"{me} confirms to {peer}: {comp} is now running on {n(b.get('node'))}"
         if p == "release":
+            if b.get("reason") == "holder_stopped":
+                return f"{me} is stopping and tells {peer} that it no longer needs {n(b.get('node'))}"
+            if b.get("reason") == "component_moved":
+                return f"{me} tells {peer} that {n(b.get('node'))} is free again ({comp} is no longer there)"
             return f"{me} tells {peer} that {n(b.get('node'))} is free again ({comp} left)"
         if p == "failure":
+            why = b.get("reason")
+            if why in ("host_stopped", "unknown_contract", "component_gone"):
+                return f"{me} tells {peer} about {comp} on {n(b.get('node'))}: {FAILURE_REASON[why]}"
             return f"{me} tells {peer} that the move of {comp} failed"
         return f"{me} {PERFORMATIVE.get(p, p)} {peer}"
     if kind == "cnp_award":
@@ -129,10 +164,27 @@ def describe(kind, f, me, nodes):
                 f"for {comp} ({f.get('proposals')} offer(s), {f.get('refusals')} refusal(s), "
                 f"decided in {1000 * (f.get('negotiation_s') or 0):.0f} ms)")
     if kind == "cnp_no_award":
+        if f.get("reason") == "stopping":
+            return f"{me} cancels its request for a node for {comp}: it is stopping"
+        again = f" ({f['streak']} in a row: it will wait longer before asking again)" \
+            if (f.get("streak") or 0) > 1 else ""
         return (f"{me} found no better node for {comp} ({f.get('proposals')} offer(s), "
-                f"{f.get('refusals')} refusal(s)): it stays where it is")
+                f"{f.get('refusals')} refusal(s)): it stays where it is{again}")
+    if kind == "cnp_cfp_skipped":
+        return (f"{me} does not ask the other agents for a node for {comp}: none of them "
+                f"can offer a node other than {n(f.get('origin'))}")
     if kind == "cnp_occupied":
-        return f"{me}: {n(f.get('node'))} now hosts {agent_name(f.get('holder'))}'s {comp}"
+        restored = " (contract restored after a restart)" if f.get("adopted") else ""
+        return f"{me}: {n(f.get('node'))} now hosts {agent_name(f.get('holder'))}'s {comp}{restored}"
+    if kind == "cnp_contract_broken":
+        c = f.get("contract") or {}
+        why = FAILURE_REASON.get(f.get("reason"), f.get("reason"))
+        return (f"{me}: the contract for {c.get('component', 'its component')} on "
+                f"{n(c.get('node'))} with {agent_name(f.get('participant'))} ended ({why})")
+    if kind == "cnp_shutdown":
+        return (f"{me} is stopping: it gives back {len(f.get('released') or [])} node(s) it used, "
+                f"cancels {len(f.get('failed') or [])} pending reservation(s) and "
+                f"{len(f.get('rejected') or [])} open offer(s)")
     if kind == "cnp_release":
         if f.get("state") == "proposed" and f.get("reason") in ("rejected", "expired"):
             return None                              # an offer that was not taken: noise

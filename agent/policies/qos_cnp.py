@@ -10,10 +10,17 @@
 # Participant: my nodes are not offered while my QoS is below qos_min, while I am
 #   migrating, or while one of my components is away from that node (it must be
 #   able to come back).
-# Params: those of qos_threshold, plus cfp_backoff_s (default 30: minimum time
-#   between two CFPs, so a failed negotiation is not retried every cycle),
-#   demand_headroom (1.1), lend_home (True) and local_min_fit (0.8: a node of my own
-#   site is a candidate only if its free CPU covers 80% of the demand). Demand = offered_cores metric
+# CFP backoff: after k consecutive negotiations without award for a component,
+#   the next CFP waits cfp_backoff_s x cfp_backoff_factor^(k-1), capped at
+#   cfp_backoff_max_s (30, 30, 60, 120, 240, 300 s with the defaults; with no
+#   failure it is still the minimum time between two CFPs). Reset by an award,
+#   by the app QoS back at or above qos_min, or by a peer announcing freed
+#   capacity (INFORM capacity_freed). No CFP at all when every peer is known
+#   (from its replies) to offer only the node the component already runs on.
+# Params: those of qos_threshold, plus cfp_backoff_s (30), cfp_backoff_factor (2),
+#   cfp_backoff_max_s (300), demand_headroom (1.1), lend_home (True) and
+#   local_min_fit (0.8: a node of my own site is a candidate only if its free CPU
+#   covers 80% of the demand). Demand = offered_cores metric
 #   (arrivals/s x CPU s per study, peak of the last 5 min so a pause in an on/off
 #   load does not make a small node look big enough) x headroom when available. The CFP state size is the component's
 #   "state_mib" in the app conf (optional).
@@ -32,7 +39,9 @@ _spec.loader.exec_module(_base)
 
 class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
-                "cfp_backoff_s": 30.0,      # min time between CFPs
+                "cfp_backoff_s": 30.0,      # min time between CFPs, first backoff step
+                "cfp_backoff_factor": 2.0,  # x per consecutive negotiation without award
+                "cfp_backoff_max_s": 300.0,  # backoff cap
                 "demand_headroom": 1.1,     # offered_cores x this = demand sent in the CFP
                 "lend_home": True,          # offer my home node while my component is away
                 "local_min_fit": 0.8}       # a node of my site must cover 80% of the demand
@@ -87,19 +96,43 @@ class CustomPolicy(_base.CustomPolicy):
         if best != here and scores[best] >= min_score:
             return best, scores
 
-        if self.agent.cnp and self.agent.cnp.peers:          # nothing fits in my site
-            wait = float(self.param("cfp_backoff_s")) - (time.monotonic() - self.last_cfp)
+        c = self.agent.cnp
+        if c and c.peers:                                    # nothing fits in my site
+            if not c.useful_peers(here, tiers):
+                scores[cnp.REMOTE] = f"no peer offers a node other than {here}"
+                return None, scores
+            wait = self.cfp_wait(comp)
             if wait > 0:                                     # do not flood the peers
-                scores[cnp.REMOTE] = f"CFP backoff, next in {wait:.0f} s"
+                scores[cnp.REMOTE] = (f"CFP backoff ({c.streak.get(comp, 0)} without award), "
+                                      f"next in {wait:.0f} s")
                 return None, scores
             self.last_cfp = time.monotonic()
             self.request = {"component": comp, "demand_cores": round(demand, 3),
                             "state_mib": spec.get("state_mib"), "tiers": tiers,
                             "origin": here, "peer_nodes": peers,
+                            "namespace": getattr(self.agent, "namespace", None),
+                            "selector": spec.get("selector"),
                             "weights": weights, "min_score": min_score}
             scores[cnp.REMOTE] = f"CFP to peers, demand {demand:.2f} cores, min score {min_score}"
             return cnp.REMOTE, scores
         return None, scores
+
+    def cfp_wait(self, comp):
+        """Seconds until the next CFP for comp may go out (<= 0: now)."""
+        c = self.agent.cnp
+        if c.freed_at > self.last_cfp:                       # a peer freed capacity since
+            c.streak[comp] = 0
+            return 0.0
+        backoff = cnp.backoff_s(c.streak.get(comp, 0), float(self.param("cfp_backoff_s")),
+                                float(self.param("cfp_backoff_factor")),
+                                float(self.param("cfp_backoff_max_s")))
+        return backoff - (time.monotonic() - self.last_cfp)
+
+    def should_migrate(self):
+        c, qos = self.agent.cnp, self.k("app_qos")
+        if c and c.streak and qos is not None and qos >= float(self.param("qos_min")):
+            c.streak.clear()                                 # QoS recovered: backoff over
+        return super().should_migrate()
 
     # --- agent hooks -----------------------------------------------------------
     def cnp_request(self, component):
