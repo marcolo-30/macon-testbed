@@ -9,6 +9,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Code only. policy.conf, metrics.conf and policies/ are mounted from the host
 # (AGENT_CONFIG_DIR) so they can be hot-reloaded without rebuilding.
-COPY agent.py cnp.py ./
+COPY agent.py cnp.py narrate.py ./
 
 CMD ["python", "-u", "agent.py"]

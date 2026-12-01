@@ -21,12 +21,16 @@ import spade
 from kubernetes import client, config
 from spade.behaviour import OneShotBehaviour, PeriodicBehaviour
 
-import cnp   # Contract Net between agents (agent/cnp.py)
+import cnp       # Contract Net between agents (agent/cnp.py)
+import narrate   # plain-language sentence per event (agent/narrate.py)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-EVENTS = {"file": None, "run_id": None}
+EVENTS = {"file": None, "run_id": None, "agent": None}   # agent: for the plain-language "text"
+
+
+EVENT_HOOKS = []
 
 
 def open_event_log():
@@ -44,9 +48,30 @@ def open_event_log():
 def log_event(kind, **fields):
     """Structured event: printed and, if open, appended to events.jsonl."""
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    line = json.dumps({"t": now, "run_id": EVENTS["run_id"], "kind": kind, **fields},
+    agent = EVENTS["agent"]
+    extra = {}
+    if kind == "migration_planned":                 # remembered for the done/failed event
+        EVENTS["last_plan"] = {"via": fields.get("via"), "summary": fields.get("summary")}
+    elif kind in ("migration_done", "migration_failed") and EVENTS.get("last_plan"):
+        extra.update({k: v for k, v in EVENTS["last_plan"].items() if v})
+    try:
+        me = narrate.agent_name(os.environ.get("AGENT_USER"))
+        nodes = agent.nodes if agent else {}
+        text = narrate.describe(kind, {**fields, **extra}, me, nodes)
+        extra.update(narrate.columns(kind, {**fields, **extra}, me, nodes))
+    except Exception as e:
+        text = None
+        print(f"[event] narrate error: {e!r}")
+    if text:
+        extra["text"] = text
+    line = json.dumps({"t": now, "run_id": EVENTS["run_id"], "kind": kind, **fields, **extra},
                       default=str)
     print("[event] " + line)
+    for hook in EVENT_HOOKS:              # e.g. Telemetry counts Contract Net events
+        try:
+            hook(kind, fields)
+        except Exception as e:
+            print(f"[event] hook error: {e!r}")
     if EVENTS["file"]:
         EVENTS["file"].write(line + "\n")
         EVENTS["file"].flush()
@@ -59,6 +84,11 @@ class Telemetry:
     macon_agent_policy{policy}           1 for the active policy
     macon_migrations_total{policy,result}  result = ok | failed
     macon_last_migration_seconds{policy}   duration of the last successful migration
+    Contract Net (MAS), from the cnp_* events:
+    macon_cnp_messages_total{dir,performative}        messages sent (out) / received (in)
+    macon_cnp_negotiations_total{result}               award | no_award (as initiator)
+    macon_cnp_negotiation_seconds                      CFP -> decision time (histogram)
+    macon_cnp_reserved_cores{continuum_node,state}     proposed | accepted | occupied (as host)
     Without OTLP_ENDPOINT every call is a no-op.
     """
 
@@ -95,6 +125,42 @@ class Telemetry:
         self.last_duration = meter.create_gauge(
             "macon_last_migration_seconds", unit="",
             description="Seconds from the nodeSelector patch to the app Ready on the target")
+        self.cnp_messages = meter.create_counter(
+            "macon_cnp_messages", description="Contract Net messages by direction and performative")
+        self.cnp_negotiations = meter.create_counter(
+            "macon_cnp_negotiations", description="Contract Net negotiations led by this agent")
+        self.cnp_seconds = meter.create_histogram(
+            "macon_cnp_negotiation_seconds", unit="",
+            description="Seconds from the CFP to the award decision")
+        meter.create_observable_gauge(
+            "macon_cnp_reserved_cores", callbacks=[self._reserved],
+            description="Cores reserved on my nodes for other agents, by state")
+        # Start every series at 0 so Prometheus increase() also counts the first one.
+        for direction in ("in", "out"):
+            for perf in ("cfp", "propose", "refuse", "accept-proposal", "reject-proposal",
+                         "inform", "failure", "release"):
+                self.cnp_messages.add(0, {"dir": direction, "performative": perf})
+        for result in ("award", "no_award"):
+            self.cnp_negotiations.add(0, {"result": result})
+        EVENT_HOOKS.append(self.on_event)
+
+    def on_event(self, kind, fields):
+        if kind == "cnp_msg":
+            self.cnp_messages.add(1, {"dir": fields.get("dir", ""),
+                                      "performative": fields.get("performative", "")})
+        elif kind in ("cnp_award", "cnp_no_award"):
+            self.cnp_negotiations.add(1, {"result": kind[4:]})
+            if fields.get("negotiation_s") is not None:
+                self.cnp_seconds.record(float(fields["negotiation_s"]))
+
+    def _reserved(self, options):
+        from opentelemetry.metrics import Observation
+        c = getattr(self.agent, "cnp", None)
+        if not c or self.stopped:
+            return []
+        return [Observation(c.reservations.cores(node, (state,)),
+                            {"continuum_node": node, "state": state})
+                for node in c.offer_nodes for state in ("proposed", "accepted", "occupied")]
 
     def _placement(self, options):
         from opentelemetry.metrics import Observation
@@ -330,13 +396,14 @@ class AnalyzeBehaviour(PeriodicBehaviour):
 class PlanBehaviour(OneShotBehaviour):
     async def run(self):
         agent = self.agent
-        component, target, reason = None, None, None
+        component, target, reason, via = None, None, None, "local"
         try:
             component = agent.policy.select_component()                 # what
             agent.target_component = component
             if component in agent.components and agent.components[component].get("migrable", True):
                 target = agent.policy.select_target_node()               # where
                 if target == cnp.REMOTE:      # outside my site: Contract Net with PEERS
+                    via = "contract-net"
                     target = (await agent.cnp.negotiate(self, agent.policy.cnp_request(component))
                               if agent.cnp else None)
             reason = agent.policy.get_reason(target) if target else None
@@ -355,7 +422,8 @@ class PlanBehaviour(OneShotBehaviour):
 
         agent.knowledge["target_node"] = target
         log_event("migration_planned", component=component, origin=origin, target=target,
-                  reason=reason, policy=agent.policy_name,
+                  reason=reason, summary=getattr(agent.policy, "summary", None), via=via,
+                  policy=agent.policy_name,
                   params=getattr(agent.policy, "params", {}))
         agent.add_behaviour(ExecuteBehaviour())
 
@@ -545,6 +613,7 @@ class ClusterAgent(spade.agent.Agent):
         self.policy_name = "passive"
         self.policy_signature = None
         self.telemetry = Telemetry(self)
+        EVENTS["agent"] = self
         self.active_metrics = {}
         self.current_metrics_mtime = 0.0
         # Contract Net (multi-agent): only with PEERS or OFFER_NODES set.

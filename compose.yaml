@@ -83,6 +83,27 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus]
 
+  # Agent event log (results/<run>/events.jsonl) in Grafana: Alloy ships it to Loki.
+  loki:
+    image: grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e   # 3.7.11, pinned 2026-11-30
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+
+  alloy:
+    image: grafana/alloy@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189   # v1.22.0, pinned 2026-11-30
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./results:/results:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on: [loki]
+
   # MACON agent: `make agent` (compose profile "agent")
   agent:
     profiles: ["agent"]
@@ -175,6 +196,8 @@ services:
       CNP_MIN_FIT: ${CNP_MIN_FIT:-0.6}   # partial fit allowed
 
 volumes:
+  loki-data:
+  alloy-data:
   ejabberd-db:
   prometheus-data:
   grafana-data:

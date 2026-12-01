@@ -12,7 +12,8 @@
 #   able to come back).
 # Params: those of qos_threshold, plus cfp_backoff_s (default 30: minimum time
 #   between two CFPs, so a failed negotiation is not retried every cycle),
-#   demand_headroom (1.1) and lend_home (True). Demand = offered_cores metric
+#   demand_headroom (1.1), lend_home (True) and local_min_fit (0.8: a node of my own
+#   site is a candidate only if its free CPU covers 80% of the demand). Demand = offered_cores metric
 #   (arrivals/s x CPU s per study) x headroom when available. The CFP state size is the component's
 #   "state_mib" in the app conf (optional).
 import importlib.util
@@ -32,7 +33,8 @@ class CustomPolicy(_base.CustomPolicy):
     DEFAULTS = {**_base.CustomPolicy.DEFAULTS,
                 "cfp_backoff_s": 30.0,      # min time between CFPs
                 "demand_headroom": 1.1,     # offered_cores x this = demand sent in the CFP
-                "lend_home": True}          # offer my home node while my component is away
+                "lend_home": True,          # offer my home node while my component is away
+                "local_min_fit": 0.8}       # a node of my site must cover 80% of the demand
 
     def __init__(self, agent):
         super().__init__(agent)
@@ -76,7 +78,10 @@ class CustomPolicy(_base.CustomPolicy):
             info = self.agent.nodes.get(node, {})
             if node == here or (tiers and info.get("tier") not in tiers):
                 continue
-            scores[node] = score(node, self.free(node))
+            free = self.free(node)
+            if free / demand < float(self.param("local_min_fit")):
+                continue                                     # too small for the demand
+            scores[node] = score(node, free)
         best = max(scores, key=scores.get)
         if best != here and scores[best] >= min_score:
             return best, scores
@@ -115,6 +120,16 @@ class CustomPolicy(_base.CustomPolicy):
         if own is None:
             return self.capacity(here)                    # qos_threshold behaviour
         return max(0.0, self.capacity(here) - max(0.0, self.cpu(here) - float(own)))
+
+    def home_has_room(self, comp, home, here):
+        """Do not go home while another agent occupies it (lent with lend_home)."""
+        c = self.agent.cnp
+        if not c or home not in c.offer_nodes:
+            return True
+        if c.reservations.cores(home, ("accepted", "occupied")) > 0:
+            print(f"[Analyze] qos_cnp: {comp} stays on {here}: {home} is lent to another agent")
+            return False
+        return True
 
     def can_offer(self, node):
         if self.agent.migration_in_flight:
