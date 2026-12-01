@@ -1,0 +1,33 @@
+# Offline viewer for saved experiment data: Prometheus on a TSDB snapshot + Grafana
+# with the testbed dashboards. No cluster, no agent, nothing scrapes.
+#
+#   SNAPSHOT=/path/to/prometheus-snapshot DASHBOARDS=/path/to/dashboards docker compose up -d
+#   -> Grafana http://localhost:3001 (anonymous viewer), Prometheus http://localhost:9091
+# Same pinned images as the management plane (compose.yaml at the repo root).
+name: macon-viewer
+
+services:
+  prometheus:
+    image: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    user: root                     # the snapshot files belong to whoever extracted them
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=100y   # never delete the old blocks
+    ports:
+      - "9091:9090"
+    volumes:
+      - ${SNAPSHOT:?set SNAPSHOT to the prometheus-snapshot directory}:/prometheus
+
+  grafana:
+    image: grafana/grafana@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+    ports:
+      - "3001:3000"
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ${DASHBOARDS:?set DASHBOARDS to the dashboards directory}:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]

@@ -77,6 +77,8 @@ services:
       OTLP_ENDPOINT: http://otel-collector:4317
       RESULTS_DIR: /results
       RUN_ID: ${RUN_ID:-}                  # events -> results/<RUN_ID>/events.jsonl (default agent-<UTC time>)
+      APP_CONF: ${AGENT_APP_CONF:-}           # app components (default app.conf, else qos-app)
+      METRICS_CONF: ${AGENT_METRICS_CONF:-}   # metrics file in /config (default metrics.conf)
       # Least-privilege ServiceAccount kubeconfig written by `make apps-up`
       # (k8s/apps/macon-agent-rbac.yaml). The whole directory is mounted: the file
       # is rewritten when the cluster is recreated, and a single-file bind mount

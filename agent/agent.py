@@ -53,7 +53,7 @@ def log_event(kind, **fields):
 class Telemetry:
     """Agent metrics over OTLP -> Collector -> Prometheus (labels: run_id, service_name).
 
-    macon_app_placement{continuum_node}  1 where the app runs now, 0 elsewhere
+    macon_app_placement{continuum_node,component}  1 where each component runs, 0 elsewhere
     macon_agent_policy{policy}           1 for the active policy
     macon_migrations_total{policy,result}  result = ok | failed
     macon_last_migration_seconds{policy}   duration of the last successful migration
@@ -96,9 +96,9 @@ class Telemetry:
     def _placement(self, options):
         from opentelemetry.metrics import Observation
         agent = self.agent
-        return [Observation(1 if name == agent.current_node and not self.stopped else 0,
-                            {"continuum_node": name})
-                for name in agent.nodes]
+        return [Observation(1 if agent.placement.get(comp) == name and not self.stopped else 0,
+                            {"continuum_node": name, "component": comp})
+                for comp in agent.components for name in agent.nodes]
 
     def _policy(self, options):
         from opentelemetry.metrics import Observation
@@ -151,7 +151,12 @@ class Policy:
     def should_migrate(self):
         raise NotImplementedError
 
+    def select_component(self):
+        """What to move. Default: the primary component (single-component apps)."""
+        return self.agent.primary
+
     def select_target_node(self):
+        """Where to move self.agent.target_component."""
         raise NotImplementedError
 
     def get_reason(self, target_node):
@@ -170,11 +175,14 @@ class PassivePolicy(Policy):
 
 class MonitorBehaviour(PeriodicBehaviour):
 
-    # Kubernetes: where does the application run now?
-    def get_pod_node(self):
+    # Kubernetes: where does each component run now? {component: k8s node name}
+    def get_placement(self):
+        return {c: self.get_pod_node(spec["selector"]) for c, spec in self.agent.components.items()}
+
+    def get_pod_node(self, selector):
         agent = self.agent
         pods = client.CoreV1Api().list_namespaced_pod(
-            namespace=agent.namespace, label_selector=agent.pod_label_selector
+            namespace=agent.namespace, label_selector=selector
         ).items
         live = [p for p in pods if p.metadata.deletion_timestamp is None and p.spec.node_name]
         ready = [p for p in live
@@ -264,10 +272,12 @@ class MonitorBehaviour(PeriodicBehaviour):
                 agent.knowledge[name] = None
                 continue
             if cfg.get("type", "scalar") == "per_node":
-                label = cfg.get("node_label", "continuum_node")
+                # node_label: one label (key = its value) or a list (key = "v1->v2")
+                labels = cfg.get("node_label", "continuum_node")
+                labels = [labels] if isinstance(labels, str) else labels
                 agent.knowledge[name] = {
-                    r["metric"][label]: to_float(r["value"][1])
-                    for r in results if r["metric"].get(label)
+                    "->".join(r["metric"][l] for l in labels): to_float(r["value"][1])
+                    for r in results if all(r["metric"].get(l) for l in labels)
                 }
             else:
                 agent.knowledge[name] = to_float(results[0]["value"][1])
@@ -285,18 +295,19 @@ class MonitorBehaviour(PeriodicBehaviour):
             print(f"[Monitor] ❌ Kubeconfig not usable ({agent.kubeconfig_path}): {e!r}")
             return
         try:
-            k8s_name = await loop.run_in_executor(None, self.get_pod_node)
-            if k8s_name:
-                if k8s_name not in agent.k8s_to_logical:
-                    await loop.run_in_executor(None, agent.refresh_inventory)
-                agent.current_node = agent.k8s_to_logical.get(k8s_name, k8s_name)
+            placement = await loop.run_in_executor(None, self.get_placement)
+            if any(k and k not in agent.k8s_to_logical for k in placement.values()):
+                await loop.run_in_executor(None, agent.refresh_inventory)
+            agent.placement = {c: agent.k8s_to_logical.get(k, k) for c, k in placement.items() if k}
+            agent.current_node = agent.placement.get(agent.primary, "unknown")
         except Exception as e:
             print(f"[Monitor] ❌ Error leyendo el pod: {e!r}")
             return
 
         await self.fetch_metrics()
         shown = {k: fmt(v) for k, v in agent.knowledge.items() if k != "target_node"}
-        print(f"[Monitor] node={agent.current_node} | {shown}")
+        where = agent.current_node if len(agent.components) == 1 else agent.placement
+        print(f"[Monitor] node={where} | {shown}")
 
 
 class AnalyzeBehaviour(PeriodicBehaviour):
@@ -315,27 +326,33 @@ class AnalyzeBehaviour(PeriodicBehaviour):
 class PlanBehaviour(OneShotBehaviour):
     async def run(self):
         agent = self.agent
-        target, reason = None, None
+        component, target, reason = None, None, None
         try:
-            target = agent.policy.select_target_node()
+            component = agent.policy.select_component()                 # what
+            agent.target_component = component
+            if component in agent.components and agent.components[component].get("migrable", True):
+                target = agent.policy.select_target_node()               # where
             reason = agent.policy.get_reason(target) if target else None
         except Exception as e:
             print(f"[Plan] ❌ Error en la policy: {e!r}")
 
-        if not target or target == agent.current_node or target not in agent.nodes:
-            print(f"[Plan] Destino no válido ({target!r}). Abortando.")
+        origin = agent.placement.get(component)
+        if not target or target == origin or target not in agent.nodes:
+            print(f"[Plan] No valid move (component={component!r}, target={target!r}). Abortando.")
+            log_event("migration_skipped", component=component, origin=origin, target=target,
+                      policy=agent.policy_name)
             agent.migration_in_flight = False
             return
 
         agent.knowledge["target_node"] = target
-        log_event("migration_planned", origin=agent.current_node, target=target,
+        log_event("migration_planned", component=component, origin=origin, target=target,
                   reason=reason, policy=agent.policy_name,
                   params=getattr(agent.policy, "params", {}))
         agent.add_behaviour(ExecuteBehaviour())
 
 
 class ExecuteBehaviour(OneShotBehaviour):
-    def wait_for_rollout(self, target_k8s_name, started):
+    def wait_for_rollout(self, target_k8s_name, started, selector):
         """(ok, ready_s): ok when exactly one pod remains, Ready, on the target node.
 
         ready_s = seconds until a pod on the target was Ready (the app serves
@@ -349,7 +366,7 @@ class ExecuteBehaviour(OneShotBehaviour):
                                  for c in (p.status.conditions or []))
         while time.monotonic() < deadline:
             pods = core.list_namespaced_pod(
-                namespace=agent.namespace, label_selector=agent.pod_label_selector
+                namespace=agent.namespace, label_selector=selector
             ).items
             new = [p for p in pods if p.spec.node_name == target_k8s_name
                    and p.metadata.deletion_timestamp is None and is_ready(p)]
@@ -360,30 +377,32 @@ class ExecuteBehaviour(OneShotBehaviour):
             time.sleep(1)
         return False, ready_s
 
-    def migrate(self, target):
+    def migrate(self, target, component):
         agent = self.agent
+        spec = agent.components[component]
         apps = client.AppsV1Api()
-        dep = apps.read_namespaced_deployment(agent.deployment, agent.namespace)
+        dep = apps.read_namespaced_deployment(spec["deployment"], agent.namespace)
         # Remove any other pinning key, then pin by logical node name.
         # (A dict body is sent as a strategic merge patch; null deletes a key.)
         selector = {k: None for k in (dep.spec.template.spec.node_selector or {})}
         selector["continuum/name"] = target
         started = time.monotonic()
         apps.patch_namespaced_deployment(
-            name=agent.deployment,
+            name=spec["deployment"],
             namespace=agent.namespace,
             body={"spec": {"template": {"spec": {"nodeSelector": selector}}}},
         )
-        ok, ready_s = self.wait_for_rollout(agent.nodes[target]["k8s_name"], started)
+        ok, ready_s = self.wait_for_rollout(agent.nodes[target]["k8s_name"], started, spec["selector"])
         return ok, ready_s, time.monotonic() - started
 
     async def run(self):
         agent = self.agent
         target = agent.knowledge.get("target_node")
-        origin = agent.current_node
+        component = agent.target_component
+        origin = agent.placement.get(component)
         try:
             ok, ready_s, seconds = await asyncio.get_running_loop().run_in_executor(
-                None, self.migrate, target)
+                None, self.migrate, target, component)
         except Exception as e:
             print(f"[Execute] ❌ {e!r}")
             ok, ready_s, seconds = False, None, None
@@ -392,11 +411,13 @@ class ExecuteBehaviour(OneShotBehaviour):
         agent.telemetry.migration(agent.policy_name, ok, ready_s)
         # ready_s: new pod Ready on the target; seconds: old pod gone too
         if ok:
-            agent.current_node = target
-            log_event("migration_done", origin=origin, target=target,
+            agent.placement[component] = target
+            if component == agent.primary:
+                agent.current_node = target
+            log_event("migration_done", component=component, origin=origin, target=target,
                       ready_s=rnd(ready_s), seconds=rnd(seconds))
         else:
-            log_event("migration_failed", origin=origin, target=target,
+            log_event("migration_failed", component=component, origin=origin, target=target,
                       ready_s=rnd(ready_s), seconds=rnd(seconds))
 
         try:
@@ -416,6 +437,20 @@ class ClusterAgent(spade.agent.Agent):
         if os.environ.get("XMPP_ALLOW_PLAIN", "1") == "1":
             self.client["feature_mechanisms"].config["unencrypted_plain"] = True
         await super()._async_connect()
+
+    def load_components(self, path):
+        """{name: {deployment, selector, migrable, tiers}} from app.conf, or the single app."""
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                conf = json.load(f)
+            comps = conf["components"]
+            for name, spec in comps.items():
+                spec.setdefault("deployment", name)
+                spec.setdefault("selector", f"app={spec['deployment']}")
+                spec.setdefault("migrable", False)
+            return comps
+        return {"app": {"deployment": self.deployment, "selector": self.pod_label_selector,
+                        "migrable": True}}
 
     def refresh_inventory(self):
         """Logical node inventory from the continuum/* node labels."""
@@ -481,7 +516,14 @@ class ClusterAgent(spade.agent.Agent):
         config_dir = env("AGENT_CONFIG_DIR", HERE)
         self.policies_dir = os.path.join(config_dir, "policies")
         self.policy_conf_path = os.path.join(config_dir, "policy.conf")
-        self.metrics_conf_path = os.path.join(config_dir, "metrics.conf")
+        self.metrics_conf_path = os.path.join(config_dir, env("METRICS_CONF") or "metrics.conf")
+        # app.conf (optional): the application's components. Without it, one
+        # component from APP_DEPLOYMENT / APP_LABEL_SELECTOR (qos-app).
+        self.components = self.load_components(os.path.join(config_dir, env("APP_CONF") or "app.conf"))
+        self.primary = next((c for c, s in self.components.items() if s.get("migrable", True)),
+                            next(iter(self.components)))
+        self.placement = {}
+        self.target_component = self.primary
         self.policy = PassivePolicy(self)
         self.policy_name = "passive"
         self.policy_signature = None
@@ -489,7 +531,8 @@ class ClusterAgent(spade.agent.Agent):
         self.active_metrics = {}
         self.current_metrics_mtime = 0.0
 
-        log_event("agent_started", deployment=self.deployment, namespace=self.namespace,
+        log_event("agent_started", components=self.components, primary=self.primary,
+                  deployment=self.deployment, namespace=self.namespace,
                   prometheus=self.prometheus_url, kubeconfig=self.kubeconfig_path,
                   config_dir=config_dir)
         try:
