@@ -343,7 +343,9 @@ def register_accounts(passwords, domain):
     for user, password in passwords.items():
         code, out = _ejabberdctl(["register", user, domain, password])
         if code != 0 and "already registered" in out:
-            code, out = _ejabberdctl(["change_password", user, domain, password])
+            # ejabberd 26 has no change_password command: re-create the account
+            _ejabberdctl(["unregister", user, domain])
+            code, out = _ejabberdctl(["register", user, domain, password])
         if code != 0:
             raise RuntimeError(f"ejabberdctl could not register {user}@{domain} (exit {code}); "
                                f"is {EJABBERD_CONTAINER} running?")
