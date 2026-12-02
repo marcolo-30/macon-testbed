@@ -455,7 +455,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 23
       },
       "fieldConfig": {
         "defaults": {
@@ -636,6 +636,94 @@
       ]
     },
     {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Load: requests arriving vs answered per second",
+      "description": "The load sent to the app (counted where it enters) and what the app answers. When arriving > answered, requests queue up: the node is saturated and QoS falls; the vertical marks show the moves it triggers.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          },
+          "unit": "reqps",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*arriving.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#1f60c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*answered.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#2c9e3f"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (app) (rate(app_arrivals_total{app=~\"$app\"}[30s]))",
+          "legendFormat": "{{app}} arriving (load)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${ds}"
+          },
+          "expr": "sum by (app) (rate(ubench_e2e_duration_seconds_count{app=~\"$app\", status=\"ok\"}[30s]))",
+          "legendFormat": "{{app}} answered ok"
+        }
+      ]
+    },
+    {
       "id": 9,
       "type": "timeseries",
       "title": "Requests answered per second",
@@ -648,7 +736,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 22
+        "y": 30
       },
       "fieldConfig": {
         "defaults": {
@@ -727,7 +815,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 30
       },
       "fieldConfig": {
         "defaults": {
@@ -931,7 +1019,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 38
       },
       "targets": [
         {
@@ -1124,7 +1212,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 46
       },
       "targets": [
         {
@@ -1301,7 +1389,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 58
       },
       "options": {
         "showTime": true,
