@@ -67,6 +67,15 @@ def fake_agents():
     return m
 
 
+class Order(unittest.TestCase):
+    def test_rotated_per_seed(self):
+        self.assertEqual(runner.run_order(["none", "cloud", "reactive"], [11, 12, 13, 14]), [
+            ("none", 11), ("cloud", 11), ("reactive", 11),
+            ("cloud", 12), ("reactive", 12), ("none", 12),
+            ("reactive", 13), ("none", 13), ("cloud", 13),
+            ("none", 14), ("cloud", 14), ("reactive", 14)])
+
+
 class CloudArm(unittest.TestCase):
     def test_patches_migrable_components_to_the_cloud(self):
         app = types.ModuleType("macon.apps.ubench")

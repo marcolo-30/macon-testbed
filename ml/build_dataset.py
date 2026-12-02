@@ -51,6 +51,63 @@ import predict_features as pf  # noqa: E402
 STEP = 5
 NEEDED = ("app_qos", "stage_s", "node_cpu_cores", "arrivals_per_min", "offered_now_cores")
 CAPACITY = {"rpi": 1.0, "gateway": 2.0, "vm": 4.0}       # = qos_threshold DEFAULTS
+NODE_CPU = {"query": "k8s_node_cpu_utilization_ratio", "type": "per_node", "node_label": "continuum_node"}
+
+
+def policy_metrics(policy, app_conf):
+    """The metrics a policy asks for (get_required_metrics), with the placeholders the
+    agent fills ({app} {namespace} {component} {cpu_s}) taken from the run's app conf,
+    plus the agent's own node CPU. Loaded without the agent (no spade needed)."""
+    import importlib.util
+    import types
+    if "cnp" not in sys.modules:                            # policy_lib imports cnp (spade)
+        sys.modules["cnp"] = types.SimpleNamespace(REMOTE="@cnp", score=lambda *a, **k: 0.0,
+                                                   backoff_s=lambda *a, **k: 0.0)
+
+    class Policy:
+        params = {}
+
+        def __init__(self, agent):
+            self.agent = agent
+
+        def param(self, name, default=None):
+            return self.params.get(name, getattr(self, "DEFAULTS", {}).get(name, default))
+    path = os.path.join(HERE, "..", "agent", "policies", f"{policy}.py")
+    spec = importlib.util.spec_from_file_location(f"dataset_policy_{policy}", path)
+    mod = importlib.util.module_from_spec(spec)
+    mod.Policy = Policy
+    spec.loader.exec_module(mod)
+    wanted = mod.CustomPolicy(None).get_required_metrics()
+    comps = app_conf["components"]
+    moving = sorted((c for c, s in comps.items() if s.get("migrable")),
+                    key=lambda c: comps[c].get("priority", 1_000_000))
+    comp = moving[0]
+    fill = {"{app}": app_conf.get("name", ""), "{namespace}": app_conf.get("namespace", ""),
+            "{component}": comp, "{cpu_s}": str(comps[comp].get("cpu_s", 0))}
+    out = {"node_cpu_cores": NODE_CPU}
+    for name, m in wanted.items():
+        cfg = {"query": m, "type": "scalar"} if isinstance(m, str) else dict(m)
+        for k, v in fill.items():
+            cfg["query"] = cfg["query"].replace(k, v)
+        out[name] = cfg
+    return out, comp
+
+
+def home_node(run_dir, component):
+    """Initial node of `component` in a macon run (from its scenario and app plug-in)."""
+    path = os.path.join(run_dir, "scenario.json")
+    if not os.path.exists(path):
+        return None
+    sys.path.insert(0, os.path.join(HERE, ".."))
+    import importlib
+    scenario = json.load(open(path))
+    for app in scenario.get("apps", []):
+        mod = importlib.import_module("macon.apps." + app["type"].replace("-", "_"))
+        if hasattr(mod, "placement"):
+            node = mod.placement(app, scenario).get(component)
+            if node:
+                return node
+    return None
 
 
 def ts(text):
@@ -97,7 +154,7 @@ def run_info(run_dir):
                         plans.append(ts(e["t"]))
     return {"run": name, "policy": policy, "seed": seed, "profile": manifest.get("profile"),
             "start": ts(start_utc), "end": ts(end_utc),
-            "start_utc": start_utc, "end_utc": end_utc, "plans": sorted(plans)}
+            "start_utc": start_utc, "end_utc": end_utc, "plans": sorted(plans), "dir": run_dir}
 
 
 def replay(info, metrics, component, url):
@@ -140,7 +197,7 @@ def build_rows(info, cache, component, horizon, qos_min):
     if not grid:
         return [], {}
     qos = {t: pf.clean(knowledge[t].get("app_qos")) for t in grid}
-    home = next((placement[t] for t in grid if t in placement), None)
+    home = next((placement[t] for t in grid if t in placement), None) or info.get("home")
     history = pf.History()
     node, rows, dropped = home, [], {"no_features": 0, "horizon": 0, "migration": 0}
     last_bad = None                       # time of the last sample below qos_min before t
@@ -188,9 +245,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--results", default="results", help="results directory with the saved runs")
     ap.add_argument("--runs", nargs="+", required=True, help="run dir globs inside --results")
-    ap.add_argument("--metrics", required=True, help="the agent's metrics conf for this app "
+    ap.add_argument("--metrics", help="the agent's metrics conf for this app "
                     "(needs the entries of predict_features: app_qos, arrivals_per_min, ...)")
-    ap.add_argument("--component", required=True, help="migrable component whose node is followed")
+    ap.add_argument("--policy", help="instead of --metrics: take the metrics from this policy's "
+                    "get_required_metrics(), filled from each run's apps/<app>/app.conf (macon runs)")
+    ap.add_argument("--app", help="with --policy: the app (default: the first one of the run)")
+    ap.add_argument("--component", help="migrable component whose node is followed "
+                    "(default with --policy: the one the agent would move)")
     ap.add_argument("--horizon", type=float, default=60.0, help="label horizon H (s)")
     ap.add_argument("--qos-min", type=float, default=0.8)
     ap.add_argument("--out-dir", default=None, help="default: <results>/ml")
@@ -202,18 +263,32 @@ def main():
 
     out_dir = a.out_dir or os.path.join(a.results, "ml")
     name = a.name
+    dirs = sorted({d for g in a.runs for d in glob.glob(os.path.join(a.results, g)) if is_run(d)})
+    if not dirs:
+        sys.exit(f"ABORTED: no run (onco-summary.json or macon manifest.json) matches {a.runs} in {a.results}")
+    if a.policy:
+        apps_dir = os.path.join(dirs[0], "apps")
+        app = a.app or sorted(os.listdir(apps_dir))[0]
+        conf_path = os.path.join(apps_dir, app, "app.conf")
+        metrics, comp = policy_metrics(a.policy, json.load(open(conf_path)))
+        a.component = a.component or comp
+        a.metrics = os.path.join(out_dir, f"{name}-metrics.json")
+        os.makedirs(out_dir, exist_ok=True)
+        with open(a.metrics, "w") as f:
+            json.dump(metrics, f, indent=1)
+        print(f"metrics from policy {a.policy} ({conf_path}), component {a.component} -> {a.metrics}")
+    elif not (a.metrics and a.component):
+        sys.exit("ABORTED: give --metrics and --component, or --policy")
     metrics = json.load(open(a.metrics))
     missing = [n for n in NEEDED if n not in metrics]
     if missing:
         sys.exit(f"ABORTED: {a.metrics} lacks {missing}")
-    dirs = sorted({d for g in a.runs for d in glob.glob(os.path.join(a.results, g)) if is_run(d)})
-    if not dirs:
-        sys.exit(f"ABORTED: no run (onco-summary.json or macon manifest.json) matches {a.runs} in {a.results}")
     os.makedirs(os.path.join(out_dir, "inputs"), exist_ok=True)
 
     all_rows, sources = [], []
     for d in dirs:
         info = run_info(d)
+        info["home"] = home_node(d, a.component)
         path = os.path.join(out_dir, "inputs", f"{info['run']}.json.gz")
         if os.path.exists(path) and not a.refresh:
             cache = json.load(gzip.open(path, "rt"))

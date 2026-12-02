@@ -268,6 +268,16 @@ def place_on_cloud(scenario, kube, log=print):
                 kube.rollout_status(app["namespace"], deploy)
 
 
+def run_order(arms, seeds):
+    """Seed by seed, the arms rotated one step per seed (seed 1: a b c d, seed 2:
+    b c d a, ...), so no arm always runs first or right after another one."""
+    out = []
+    for i, seed in enumerate(seeds):
+        k = i % len(arms)
+        out += [(arm, seed) for arm in arms[k:] + arms[:k]]
+    return out
+
+
 def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print):
     run = os.path.basename(outdir)
     policy, params = arm_policy(scenario, arm)
@@ -361,7 +371,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
 def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):
     kube = Kube(dry_run=dry_run, log=log)
     runs = [(arm, seed, os.path.join(results_dir(), run_id(scenario, arm, seed)))
-            for arm in scenario["arms"] for seed in scenario["seeds"]]
+            for arm, seed in run_order(scenario["arms"], scenario["seeds"])]
     taken = [d for _, _, d in runs if os.path.exists(d)]
     if taken:
         raise RuntimeError(f"results already exist (choose another scenario name or move them): {', '.join(taken)}")
