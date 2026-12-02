@@ -154,6 +154,12 @@ class Reactive(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertNotIn(out[0][1], ("edge-1", None))         # it leaves the saturated node
 
+    def test_prefers_headroom_over_a_node_that_fits_barely(self):
+        """Demand still ramping (0.8 cores): edge-2 (1 core) fits barely, fog-1 with room."""
+        p = load("reactive", stub_agent())
+        out = cycles(p, [knowledge(0.6, demand=0.8, own=0.8)])
+        self.assertEqual(out, [(0, "fog-1")])
+
     def test_sustain(self):
         p = load("reactive", stub_agent(), {"sustain": 3})
         out = cycles(p, [knowledge(0.4)] * 3)

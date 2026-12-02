@@ -107,6 +107,9 @@ class CustomPolicy(Policy):
 | `reactive` | QoS < `qos_min` for `sustain` checks (default 1) | `best_node`; back home by cost (`return`: cost / rule / never) |
 | `proactive` | P(breach within H) >= `p_min` from a tree (`model`: .pkl or .json from `ml/train_tree.py`), QoS < `qos_min` as fallback | the same as `reactive` |
 
+Node scores use `fit = free / (demand x fit_margin)` (default 1.3, at most 1): a node
+that fits just barely loses to one with room to spare.
+
 `reactive` and `proactive` share `select_target_node()`, so they differ only in
 when they act. Older policies (v0.4-v0.6: `threshold`, `qos_threshold`, `qos_cnp`,
 `proactive_trend`, `proactive_tree`) are in `policies/legacy/` and are selected as

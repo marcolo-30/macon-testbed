@@ -99,20 +99,22 @@ def peers_of(agent, comp):
     return [n for n in nodes if n]
 
 
-def score(agent, comp, node, free_cores, weights=WEIGHTS):
-    """fit - w_rtt x mean RTT to the component's peers / 50 ms - w_cost x tier price / 4."""
+def score(agent, comp, node, free_cores, weights=WEIGHTS, fit_margin=1.3):
+    """fit - w_rtt x mean RTT to the component's peers / 50 ms - w_cost x tier price / 4.
+    fit = free cores / (demand x fit_margin), at most 1: a node earns a full fit only
+    with room to spare, so one that fits just barely loses to one with headroom."""
     peers = peers_of(agent, comp)
     mean_rtt = sum(rtt(agent, node, p) for p in peers) / len(peers) if peers else 0.0
-    fit = min(1.0, free_cores / demand(agent, comp))
+    fit = min(1.0, free_cores / (demand(agent, comp) * fit_margin))
     return cnp.score(fit, mean_rtt, tier(agent, node), weights)
 
 
 def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8,
-              weights=WEIGHTS, cfp_backoff=(30.0, 2.0, 300.0)):
+              weights=WEIGHTS, cfp_backoff=(30.0, 2.0, 300.0), fit_margin=1.3):
     """Where to move comp: (node | REMOTE | None, scores).
 
     Candidates are the nodes of my domain allowed for the component (tiers) whose
-    free CPU covers local_min_fit of the demand. Staying scores with the cores the
+    free CPU covers local_min_fit of the demand; they score with fit_margin (see score). Staying scores with the cores the
     component can use where it is; when QoS is below qos_min, staying cannot score
     a fit above the QoS (the node is evidently not enough, whatever the estimate);
     a policy that predicts a breach passes the QoS it expects (e.g. 1 - P(breach)).
@@ -124,7 +126,7 @@ def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8
     here = agent.placement.get(comp)
     tiers = spec.get("tiers")
     need = demand(agent, comp)
-    stay_fit = min(1.0, stay_free(agent, comp) / need)
+    stay_fit = min(1.0, stay_free(agent, comp) / (need * fit_margin))
     if qos is not None and qos < qos_min:
         stay_fit = min(stay_fit, max(0.0, qos))
     peers = peers_of(agent, comp)
@@ -137,7 +139,7 @@ def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8
         f = free(agent, node)
         if f / need < local_min_fit:
             continue
-        scores[node] = score(agent, comp, node, f, weights)
+        scores[node] = score(agent, comp, node, f, weights, fit_margin)
     best = max(scores, key=scores.get)
     if best != here and scores[best] >= stay + margin:
         return best, scores

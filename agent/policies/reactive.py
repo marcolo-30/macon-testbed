@@ -14,7 +14,7 @@ import policy_lib as lib
 
 
 class CustomPolicy(Policy):
-    DEFAULTS = {"qos_min": 0.8, "sustain": 1, "min_dwell_s": 60.0, "margin": 0.05, "local_min_fit": 0.8,
+    DEFAULTS = {"qos_min": 0.8, "sustain": 1, "min_dwell_s": 60.0, "margin": 0.05, "local_min_fit": 0.8, "fit_margin": 1.3,
                 "return": "cost",                       # "cost" | "rule" | "never"
                 "w_res": 0.05, "horizon_s": 30.0,       # return "cost" (agent/placement_cost.py)
                 "return_qos": 0.95, "return_sustain": 6}  # return "rule"
@@ -85,7 +85,8 @@ class CustomPolicy(Policy):
             return a.home.get(comp)
         node, scores = lib.best_node(a, comp, qos=a.knowledge.get("app_qos"),
                                      qos_min=float(self.param("qos_min")), margin=float(self.param("margin")),
-                                     local_min_fit=float(self.param("local_min_fit")))
+                                     local_min_fit=float(self.param("local_min_fit")),
+                                     fit_margin=float(self.param("fit_margin")))
         self.why = f"{self.why}; scores {scores}"
         print(f"[Plan] {comp}: {scores} -> {node}")
         return node
