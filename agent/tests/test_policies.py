@@ -227,6 +227,14 @@ class Proactive(unittest.TestCase):
             p = load("proactive", stub_agent(), {"model": tree_model(os.path.join(d, "m.json"))})
             self.assertEqual(cycles(p, [knowledge(1.0, edge1_cpu=0.2, demand=0.2, own=0.2, arrivals=6)] * 10), [])
 
+    def test_rule_return(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = stub_agent(placement={"gateway": "edge-1", "logic": "fog-1", "store": "fog-1"})
+            a.home["logic"] = "edge-1"
+            p = load("proactive", a, {"model": tree_model(os.path.join(d, "m.json")), "return": "rule"})
+            quiet = dict(knowledge(1.0, edge1_cpu=0.1, demand=0.2, own=0.2, arrivals=6), demand_now_cores=0.2)
+            self.assertEqual(cycles(p, [quiet] * 8)[0][1], "edge-1")
+
     def test_needs_a_model(self):
         p = load("proactive", stub_agent())
         with self.assertRaises(ValueError):

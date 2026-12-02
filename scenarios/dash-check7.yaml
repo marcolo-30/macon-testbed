@@ -1,0 +1,27 @@
+# Small check of the proactive policy (ubench tree, ub-data seeds 1-10) on a seed it
+# never saw (11), same setup as dash-check6: graded QoS, ramp-burst, return in every quiet period.
+name: dash-check7
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: ub1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: graded, slo_ms: 300, tau_ms: 1000}
+    load: {profile: ramp-burst, seed: 1, scale: 1.0}
+agents:
+  policy: reactive
+  params: {return: rule}
+  arm_params:
+    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+  cloud_agent: true
+arms: [proactive]
+seeds: [11]
