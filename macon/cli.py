@@ -88,6 +88,12 @@ def cmd_run(sc, args):
     return 0 if all(r["status"] == "ok" for r in results) else 1
 
 
+def cmd_report(sc, args):
+    from macon import report
+    report.main([sc["path"], "--prometheus", args.prometheus])
+    return 0
+
+
 def parser():
     p = argparse.ArgumentParser(prog="macon", description="MACON testbed scenarios (docs/scenario.md)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -117,6 +123,8 @@ def parser():
     s.add_argument("--allow-dirty", action="store_true", help="run with uncommitted changes")
     s.add_argument("--post-s", type=int, default=60, help="recovery time after the load (s)")
     s.add_argument("--settle-s", type=int, default=30, help="idle time after resetting the apps (s)")
+    s = add("report", cmd_report, "per-run QoS, migrations and cost, arms compared by seed (Wilcoxon)")
+    s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     return p
 
 
