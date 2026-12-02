@@ -67,6 +67,28 @@ def fake_agents():
     return m
 
 
+class CloudArm(unittest.TestCase):
+    def test_patches_migrable_components_to_the_cloud(self):
+        app = types.ModuleType("macon.apps.ubench")
+        app.agent_conf = lambda a, s: {"components": {"web": {"deployment": "web"},
+                                                      "logic": {"deployment": "logic", "migrable": True}}}
+        sc = scenario.load(REPO / "scenarios" / "dash-check6.yaml")
+        kube = FakeKube([])
+        kube.run = lambda args, **kw: kube.calls.append(("run",) + tuple(args))
+        with mock.patch.object(plugins, "app_module", lambda t, log=print: app):
+            runner.place_on_cloud(sc, kube, log=lambda *a: None)
+        patches = [c for c in kube.calls if c[0] == "run"]
+        self.assertEqual(len(patches), 1)
+        self.assertIn("logic", patches[0])
+        self.assertIn('{"spec": {"template": {"spec": {"nodeSelector": {"continuum/name": "cloud-1"}}}}}', patches[0])
+
+    def test_arm_policy(self):
+        sc = scenario.load(REPO / "scenarios" / "dash-check6.yaml")
+        self.assertEqual(runner.arm_policy(sc, "cloud"), ("cloud", {}))
+        self.assertEqual(runner.arm_policy(sc, "reactive"), ("reactive", {"return": "rule"}))
+        self.assertEqual(runner.arm_policy(sc, "proactive")[0], "proactive")
+
+
 class RunLoop(unittest.TestCase):
     def test_arms_x_seeds(self):
         sc = scenario.load(REPO / "scenarios" / "example.yaml")

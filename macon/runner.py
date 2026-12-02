@@ -134,7 +134,7 @@ def apps_down(scenario, kube, log=print):
 # --- agents ------------------------------------------------------------------
 
 def agent_docs(scenario, arm, run, log=print):
-    if arm == "none":
+    if arm in ("none", "cloud"):
         return []
     mod = plugins.agents_module(log)
     if mod is None:
@@ -150,8 +150,8 @@ def agent_docs(scenario, arm, run, log=print):
 
 def agents_up(scenario, kube, arm, run, build=False, log=print):
     log(f"--- agents (arm {arm})")
-    if arm == "none":
-        log("    arm none: no agents")
+    if arm in ("none", "cloud"):
+        log(f"    arm {arm}: no agents")
         return []
     mod = plugins.agents_module(log)
     if mod is None:
@@ -179,7 +179,7 @@ def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
     kube = Kube(dry_run=dry_run, log=log)
     cluster_step(scenario, kube, yes=yes, log=log)
     apps_up(scenario, kube, build=build, log=log)
-    arm = arm or next((a for a in scenario["arms"] if a != "none"), "none")
+    arm = arm or next((a for a in scenario["arms"] if a not in ("none", "cloud")), "none")
     agents_up(scenario, kube, arm, f"{scenario['name']}-up", build=build, log=log)
 
 
@@ -233,11 +233,46 @@ def _public(docs):
     return [d for d in docs if d.get("kind") != "Secret"]
 
 
+def arm_policy(scenario, arm):
+    """(policy, params) the agents of an arm run; ("none" | "cloud", {}) without agents."""
+    if arm in ("none", "cloud"):
+        return arm, {}
+    try:
+        from macon import agents as agents_mod
+        return agents_mod._policy_of(scenario, arm), agents_mod.params_of(scenario, arm)
+    except (ImportError, ValueError):
+        return scenario["agents"]["policy"], scenario["agents"]["params"]
+
+
+def place_on_cloud(scenario, kube, log=print):
+    """Arm "cloud": every migrable component on the first cloud node, before the load."""
+    cloud = next((n["name"] for n in scenario["nodes"] if n["tier"] == "cloud"), None)
+    if cloud is None:
+        raise RuntimeError("arm cloud: the scenario has no cloud node")
+    log(f"--- arm cloud: migrable components -> {cloud}")
+    for app in scenario["apps"]:
+        mod = plugins.app_module(app["type"], log)
+        if mod is None:
+            continue
+        conf = mod.agent_conf(app, scenario)
+        conf = json.loads(conf) if isinstance(conf, str) else conf
+        for name, spec in conf.get("components", {}).items():
+            if not spec.get("migrable"):
+                continue
+            deploy = spec.get("deployment", name)
+            patch = {"spec": {"template": {"spec": {"nodeSelector": {"continuum/name": cloud}}}}}
+            log(f"    patch {app['namespace']}/{deploy} -> {cloud}")
+            if not kube.dry_run:
+                kube.run(["-n", app["namespace"], "patch", "deployment", deploy, "--type", "merge",
+                          "-p", json.dumps(patch)])
+                kube.rollout_status(app["namespace"], deploy)
+
+
 def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print):
     run = os.path.basename(outdir)
+    policy, params = arm_policy(scenario, arm)
     manifest = {"run_id": run, "scenario": scenario["name"], "scenario_path": scenario["path"],
-                "arm": arm, "seed": seed, "policy": scenario["agents"]["policy"] if arm != "none" else "none",
-                "params": scenario["agents"]["params"] if arm != "none" else {},
+                "arm": arm, "seed": seed, "policy": policy, "params": params,
                 "git": _git(), "argv": sys.argv, "status": "running", "times": {"start": _now()}}
     mpath = os.path.join(outdir, "manifest.json")
 
@@ -259,6 +294,8 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         if settle_s and not kube.dry_run:
             log(f"    settling {settle_s}s")
             time.sleep(settle_s)
+        if arm == "cloud":
+            place_on_cloud(scenario, kube, log)
         agents = agents_up(scenario, kube, arm, run, log=log)
         manifest["times"]["agents_ready"] = _now()
 

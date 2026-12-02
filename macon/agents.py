@@ -38,6 +38,7 @@ CLI (cluster changes must run under the shared cluster lock):
 A <scenario> argument is a resolved scenario as JSON (e.g. the run's
 scenario.json) or a scenario YAML file when macon.scenario is available.
 """
+import base64
 import hashlib
 import importlib
 import json
@@ -58,7 +59,11 @@ EJABBERD_CONTAINER = os.environ.get("EJABBERD_CONTAINER", "macon-ejabberd-1")
 SECRET = "macon-agents-xmpp"
 NODE_NAME_LABEL = "continuum/name"
 EVENT_PREFIX = "MACON_EVENT "
-ARMS = ("none", "reactive", "passive")   # passive: agents that monitor and never migrate
+# Arms: none (no agents), cloud (no agents, migrable components on the first cloud node),
+# reactive (agents.policy), or the name of any policy in agent/policies/ (e.g. proactive,
+# passive). Per-arm params: agents.arm_params.<arm>, merged over agents.params.
+NO_AGENT_ARMS = ("none", "cloud")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Generic metrics every agent needs (Contract Net and the qos_* policies):
 # node CPU in cores and the median link RTT. An app's metrics_conf may override them.
@@ -127,7 +132,7 @@ def _as_dict(value, what):
     return value
 
 
-def agent_confs(agent, scenario, policy):
+def agent_confs(agent, scenario, policy, params=None):
     """{"app.conf", "metrics.conf", "policy.conf"} (JSON text) of one agent."""
     app = agent["app"]
     if app is not None:
@@ -146,20 +151,43 @@ def agent_confs(agent, scenario, policy):
                             "query": "histogram_quantile(0.5, sum by (le, continuum_node, peer_node) "
                                      f'(rate(netprobe_rtt_seconds_bucket{{continuum_node=~"{sel}"}}[1m]))) * 1000'},
         }
+    files = {}
     if agent["kind"] == "cloud" or policy == "passive":
         policy_conf = {"policy": "", "params": {}}
     else:
-        policy_conf = {"policy": policy, "params": scenario.get("agents", {}).get("params") or {}}
+        params = dict(params if params is not None else (scenario.get("agents", {}).get("params") or {}))
+        model = params.get("model")
+        if model and not os.path.isabs(model):
+            path = os.path.join(REPO, model)
+            if not os.path.isfile(path):
+                raise RuntimeError(f"policy model {model} not found (train it first: make ml-train)")
+            key = "model" + os.path.splitext(model)[1]          # model.pkl / model.json
+            with open(path, "rb") as f:
+                files[key] = f.read()
+            params["model"] = f"/config/{key}"                     # the ConfigMap is mounted at /config
+        policy_conf = {"policy": policy, "params": params}
     dump = lambda d: json.dumps(d, indent=1, sort_keys=False) + "\n"
-    return {"app.conf": dump(app_conf), "metrics.conf": dump(metrics), "policy.conf": dump(policy_conf)}
+    out = {"app.conf": dump(app_conf), "metrics.conf": dump(metrics), "policy.conf": dump(policy_conf)}
+    if files:
+        out["_binary"] = files
+    return out
 
 
 def _policy_of(scenario, arm):
+    """Policy file the agents of `arm` run: agents.policy for the arm "reactive" (older
+    scenarios), else the policy named like the arm."""
+    if arm in NO_AGENT_ARMS:
+        raise ValueError(f"arm {arm!r} runs no agents")
     if arm == "reactive":
-        return scenario.get("agents", {}).get("policy") or "passive"
-    if arm == "passive":
-        return "passive"
-    raise ValueError(f"arm {arm!r} not supported by the agents (available: {', '.join(ARMS)})")
+        return scenario.get("agents", {}).get("policy") or "reactive"
+    if os.path.isfile(os.path.join(REPO, "agent", "policies", f"{arm}.py")):
+        return arm
+    raise ValueError(f"arm {arm!r}: no agent/policies/{arm}.py")
+
+
+def params_of(scenario, arm):
+    agents = scenario.get("agents", {})
+    return {**(agents.get("params") or {}), **((agents.get("arm_params") or {}).get(arm) or {})}
 
 
 # --- render -------------------------------------------------------------------
@@ -189,9 +217,10 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
     passwords: {xmpp user: password}; None = new random ones, registered in
     ejabberd unless register=False. Arm none -> [].
     """
-    if arm == "none":
+    if arm in NO_AGENT_ARMS:
         return []
     policy = _policy_of(scenario, arm)
+    params = params_of(scenario, arm)
     agents = plan(scenario)
     domain = xmpp_domain(scenario)
     if passwords is None:
@@ -222,7 +251,8 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
     ]
     jids = {a["name"]: f"{a['user']}@{domain}" for a in agents}
     for a in agents:
-        confs = agent_confs(a, scenario, policy)
+        confs = agent_confs(a, scenario, policy, params)
+        binary = confs.pop("_binary", {})
         app = a["app"]
         app_ns = app["namespace"] if app else NAMESPACE
         sel = {"macon/agent": a["name"]}
@@ -245,8 +275,11 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
                  "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
                              "name": f"macon-{a['name']}"}},
             ]
-        docs.append({"apiVersion": "v1", "kind": "ConfigMap",
-                     "metadata": _meta(f"{a['name']}-conf", scenario, NAMESPACE, sel), "data": confs})
+        cm = {"apiVersion": "v1", "kind": "ConfigMap",
+              "metadata": _meta(f"{a['name']}-conf", scenario, NAMESPACE, sel), "data": confs}
+        if binary:
+            cm["binaryData"] = {k: base64.b64encode(v).decode() for k, v in binary.items()}
+        docs.append(cm)
         env = {
             "AGENT_USER": a["user"], "XMPP_DOMAIN": domain,
             "XMPP_SERVER": mgmt_host, "XMPP_PORT": 5222,

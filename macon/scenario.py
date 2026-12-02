@@ -14,7 +14,7 @@ NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 FOG_RE = re.compile(r"^fog-([1-9][0-9]*)$")
 
 APP_TYPES = ("ubench", "qos-app")
-ARMS = ("none", "reactive")          # proactive arrives in v0.8
+ARMS = ("none", "cloud", "reactive")  # plus any policy in agent/policies/ (proactive, passive, ...)
 QOS_TERMS = ("latency", "throughput", "errors")
 DEFAULT_RAM_BUDGET_MB = 13000
 DEFAULT_LOAD = {"profile": "ramp", "seed": 1, "scale": 1.0}
@@ -225,7 +225,7 @@ def _apps(raw, domains, repo):
 
 def _agents(raw, repo):
     raw = {} if raw is None else raw
-    _keys(raw, "agents", ("policy", "params", "cloud_agent"))
+    _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env"))
     policy = raw.get("policy", "passive")
     if policy != "passive" and not (isinstance(policy, str) and (repo / "agent" / "policies" / f"{policy}.py").is_file()):
         _fail(f"agents.policy: 'passive' or a file in agent/policies/ (agent/policies/{policy}.py not found)")
@@ -235,7 +235,15 @@ def _agents(raw, repo):
     cloud_agent = raw.get("cloud_agent", True)
     if not isinstance(cloud_agent, bool):
         _fail("agents.cloud_agent: expected true or false")
-    return {"policy": policy, "params": params, "cloud_agent": cloud_agent}
+    arm_params = raw.get("arm_params") or {}
+    if not isinstance(arm_params, dict) or not all(isinstance(v, dict) for v in arm_params.values()):
+        _fail("agents.arm_params: expected {arm: {param: value}}")
+    out = {"policy": policy, "params": params, "cloud_agent": cloud_agent}
+    if arm_params:
+        out["arm_params"] = arm_params
+    if raw.get("env"):
+        out["env"] = raw["env"]
+    return out
 
 
 def resolve(raw, path, repo=topology.REPO):
@@ -262,10 +270,12 @@ def resolve(raw, path, repo=topology.REPO):
 
     arms = raw.get("arms", ["reactive"])
     if not isinstance(arms, list) or not arms:
-        _fail("arms: expected a non-empty list (none, reactive)")
+        _fail("arms: expected a non-empty list (none, cloud, reactive, or a policy name)")
     for a in arms:
-        if a not in ARMS:
-            _fail(f"arms: unknown arm '{a}' (available: {', '.join(ARMS)}; proactive arrives in v0.8)")
+        if a not in ARMS and not (isinstance(a, str) and (repo / "agent" / "policies" / f"{a}.py").is_file()):
+            _fail(f"arms: unknown arm '{a}' (none, cloud, reactive, or a file in agent/policies/)")
+        if a == "cloud" and not clouds:
+            _fail("arms: 'cloud' needs a cloud node (topology.clouds >= 1)")
     if len(set(arms)) != len(arms):
         _fail("arms: duplicate arm")
     seeds = raw.get("seeds", [1])

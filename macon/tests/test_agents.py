@@ -70,7 +70,30 @@ class Render(unittest.TestCase):
 
     def test_unknown_arm(self):
         with self.assertRaises(ValueError):
-            render(arm="proactive")
+            render(arm="no-such-policy")
+
+    def test_arm_cloud_has_no_agents(self):
+        self.assertEqual(agents.render(SCENARIO, "cloud", "x"), [])
+
+    def test_arm_named_after_a_policy_with_its_model_in_the_configmap(self):
+        import base64
+        import os
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pkl", dir=agents.REPO, delete=False) as f:
+            f.write(b"model-bytes")
+        try:
+            rel = os.path.relpath(f.name, agents.REPO)
+            sc = {**SCENARIO, "agents": {**SCENARIO["agents"], "params": {"p_min": 0.7},
+                                         "arm_params": {"proactive": {"model": rel}}}}
+            docs = [d if isinstance(d, dict) else json.loads(d) for d in render(sc, arm="proactive")]
+            cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-d1-conf")
+            pol = json.loads(cm["data"]["policy.conf"])
+            self.assertEqual(pol, {"policy": "proactive", "params": {"p_min": 0.7, "model": "/config/model.pkl"}})
+            self.assertEqual(base64.b64decode(cm["binaryData"]["model.pkl"]), b"model-bytes")
+            cloud = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-cloud-1-conf")
+            self.assertNotIn("binaryData", cloud)                     # monitor-only: no policy
+        finally:
+            os.unlink(f.name)
 
     def test_one_agent_per_domain_plus_cloud(self):
         deps = by_kind(render(), "Deployment")

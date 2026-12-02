@@ -146,14 +146,24 @@ class Validation(unittest.TestCase):
             sc(apps=[{"name": "a1", "type": "ubench", "domain": "d1",
                       "qos": {"kind": "composite", "terms": [{"metric": "latency", "weight": 1}]}}])
 
+    def test_arms(self):
+        self.assertEqual(sc(arms=["none", "cloud", "reactive", "proactive", "passive"])["arms"],
+                         ["none", "cloud", "reactive", "proactive", "passive"])
+        with self.assertRaisesRegex(ScenarioError, "unknown arm"):
+            sc(arms=["nope"])
+        with self.assertRaisesRegex(ScenarioError, "needs a cloud node"):
+            sc(arms=["cloud"], topology=topo({"fog-1": 1, "fog-2": 1}, clouds=0))
+        s = sc(agents={"policy": "reactive", "arm_params": {"proactive": {"model": "m.pkl"}}})
+        self.assertEqual(s["agents"]["arm_params"], {"proactive": {"model": "m.pkl"}})
+
     def test_policy_must_exist(self):
         with self.assertRaisesRegex(ScenarioError, "agent/policies/nope.py not found"):
             sc(agents={"policy": "nope"})
         sc(agents={"policy": "reactive"})
 
     def test_arms_and_seeds(self):
-        with self.assertRaisesRegex(ScenarioError, "proactive arrives in v0.8"):
-            sc(arms=["proactive"])
+        with self.assertRaisesRegex(ScenarioError, "unknown arm"):
+            sc(arms=["v0.9-policy"])
         with self.assertRaisesRegex(ScenarioError, "integer"):
             sc(seeds=["one"])
 
