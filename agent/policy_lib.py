@@ -169,11 +169,12 @@ def home_lent(agent, home):
     return bool(c and home in c.offer_nodes and c.reservations.cores(home, ("accepted", "occupied")) > 0)
 
 
-def breach_if_moved(agent, comp, node):
-    """1 if the component's demand would not fit in node's free CPU, else 0."""
+def breach_if_moved(agent, comp, node, cores=None):
+    """1 if the component's demand (or `cores`) would not fit in node's free CPU, else 0."""
     here = agent.placement.get(comp)
     used = cpu(agent, node) - ((own_cpu(agent, comp) or 0.0) if node == here else 0.0)
-    return 1.0 if demand(agent, comp, headroom=1.0) > capacity(agent, node) - max(0.0, used) else 0.0
+    need = demand(agent, comp, headroom=1.0) if cores is None else cores
+    return 1.0 if need > capacity(agent, node) - max(0.0, used) else 0.0
 
 
 def go_home_by_cost(agent, comp, home, p_here, p_home, horizon_s=30.0, w_slo=1.0, w_mig=10.0,

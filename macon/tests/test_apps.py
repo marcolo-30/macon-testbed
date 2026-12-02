@@ -4,6 +4,7 @@
 """
 import filecmp
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -96,6 +97,30 @@ class TestQosWindow(unittest.TestCase):
         # 2 done (1 within) + 1 overdue in flight (arrived at 2; the one at 3 is 50 ms old)
         self.assertAlmostEqual(t["latency"], 1 / 3)
         self.assertAlmostEqual(qos, 0.6 / 3 + 0.3 * 0.25 + 0.1 * 0.5)
+
+    def test_graded(self):
+        w = qoswindow.QosWindow({"kind": "graded", "slo_ms": 300, "tau_ms": 1000}, 30)
+        for lat in (0.2, 0.3):                         # within the SLO: 1 each
+            w.finish(w.arrive(100.0), True, 100.0 + lat)
+        w.finish(w.arrive(101.0), True, 102.3)         # 1 s beyond the SLO: e^-1
+        w.finish(w.arrive(102.0), False, 102.1)        # failed: 0
+        q, terms = w.compute(103.0)
+        self.assertAlmostEqual(q, (1 + 1 + math.exp(-1) + 0) / 4, places=6)
+
+    def test_graded_falls_gradually(self):
+        """A growing queue: each request waits 0.2 s more than the previous one."""
+        w = qoswindow.QosWindow({"kind": "graded", "slo_ms": 300, "tau_ms": 1000}, 30)
+        s = qoswindow.QosWindow({"kind": "simple", "slo_ms": 300}, 30)
+        graded, simple = [], []
+        for i in range(20):
+            for win in (w, s):
+                win.finish(win.arrive(100.0 + i), True, 100.0 + i + 0.2 * i)
+            graded.append(w.compute(100.5 + i)[0])
+            simple.append(s.compute(100.5 + i)[0])
+        self.assertTrue(all(a >= b for a, b in zip(graded, graded[1:])))   # monotone
+        steps = [round(a - b, 3) for a, b in zip(graded, graded[1:])]
+        self.assertLess(max(steps), 0.2)                                    # no cliff
+        self.assertGreater(graded[-1], simple[-1])
 
     def test_bad_spec(self):
         for spec in ({"kind": "x"}, {"kind": "composite", "terms": [{"metric": "cpu", "weight": 1}]},

@@ -138,12 +138,16 @@ def _domains(raw, fog_names, nodes):
 
 def _qos(raw, where):
     if raw is None:
-        _fail(f"{where}: missing (kind: simple with slo_ms, or kind: composite with terms)")
-    _keys(raw, where, ("kind", "slo_ms", "terms"), required=("kind",))
+        _fail(f"{where}: missing (kind: simple or graded with slo_ms, or kind: composite with terms)")
+    _keys(raw, where, ("kind", "slo_ms", "tau_ms", "terms"), required=("kind",))
     kind = raw["kind"]
     if kind == "simple":
         _keys(raw, where, ("kind", "slo_ms"), required=("slo_ms",))
         return {"kind": "simple", "slo_ms": _number(raw["slo_ms"], f"{where}.slo_ms")}
+    if kind == "graded":
+        _keys(raw, where, ("kind", "slo_ms", "tau_ms"), required=("slo_ms",))
+        return {"kind": "graded", "slo_ms": _number(raw["slo_ms"], f"{where}.slo_ms"),
+                "tau_ms": _number(raw.get("tau_ms", 1000), f"{where}.tau_ms")}
     if kind == "composite":
         _keys(raw, where, ("kind", "terms"), required=("terms",))
         terms = raw["terms"]
@@ -170,7 +174,7 @@ def _qos(raw, where):
         for t in out:                     # weights normalised to sum 1
             t["weight"] = t["weight"] / total
         return {"kind": "composite", "terms": out}
-    _fail(f"{where}.kind: must be 'simple' or 'composite' (got '{kind}')")
+    _fail(f"{where}.kind: must be 'simple', 'graded' or 'composite' (got '{kind}')")
 
 
 def _load(raw, where, repo):

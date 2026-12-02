@@ -1,0 +1,25 @@
+# Small check: graded (exponential) QoS, ramp-burst load, reactive policy that goes
+# back home in every quiet period (return: rule) and scores nodes with fit_margin.
+name: dash-check6
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: ub1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: graded, slo_ms: 300, tau_ms: 1000}
+    load: {profile: ramp-burst, seed: 1, scale: 1.0}
+agents:
+  policy: reactive
+  params: {return: rule}
+  cloud_agent: true
+arms: [reactive]
+seeds: [1]

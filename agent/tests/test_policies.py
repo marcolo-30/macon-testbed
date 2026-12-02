@@ -179,6 +179,17 @@ class Reactive(unittest.TestCase):
         busy = knowledge(1.0, fog_cpu=0.2, demand=2.5, own=2.5)  # would not fit in fog-1
         self.assertEqual(cycles(load("reactive", a2, {"w_res": 0.1, "horizon_s": 120}), [busy] * 14), [])
 
+    def test_rule_return_uses_the_current_load(self):
+        """Back in the quiet period: the 5-min peak (1.1 cores) does not fit edge-1, but
+        the load of the last minute (0.2 cores) does; return 'rule' looks at the latter."""
+        a = stub_agent(placement={"gateway": "edge-1", "logic": "fog-1", "store": "fog-1"})
+        a.home["logic"] = "edge-1"
+        quiet = dict(knowledge(1.0, edge1_cpu=0.1, demand=1.0, own=0.2), demand_now_cores=0.2)
+        self.assertEqual(cycles(load("reactive", a, {"return": "rule"}), [quiet] * 8)[0][1], "edge-1")
+        a2 = stub_agent(placement={"gateway": "edge-1", "logic": "fog-1", "store": "fog-1"})
+        a2.home["logic"] = "edge-1"
+        self.assertEqual(cycles(load("reactive", a2, {"return": "cost"}), [quiet] * 8), [])
+
     def test_passive(self):
         p = load("passive", stub_agent())
         self.assertEqual(cycles(p, [knowledge(0.1)] * 5), [])

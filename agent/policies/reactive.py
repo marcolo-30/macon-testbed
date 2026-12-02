@@ -4,7 +4,8 @@
 #   seconds per request, peak of the last 5 min) and the CPU its pod uses.
 # should_migrate: QoS < qos_min for `sustain` checks (1: a simple threshold), or, when
 #   the component is away from home, going back is cheaper (return "cost") or QoS has
-#   been healthy for a while and home has room (return "rule").
+#   been healthy for return_sustain checks and the CURRENT load (last minute, with
+#   fit_margin) fits at home (return "rule": back in every quiet period).
 # select_target_node: home when going back; otherwise the best node of my domain
 #   (policy_lib.best_node), or REMOTE to ask the other agents.
 # Params (policy.conf "params"): see DEFAULTS.
@@ -28,6 +29,7 @@ class CustomPolicy(Policy):
         return {
             "app_qos": 'avg(app_qos{app="{app}"})',
             "demand_cores": 'max_over_time((sum(rate(app_arrivals_total{app="{app}"}[30s])) * {cpu_s})[5m:15s])',
+            "demand_now_cores": 'sum(rate(app_arrivals_total{app="{app}"}[1m])) * {cpu_s}',
             "own_cpu_cores": {"query": 'sum by (component) (label_replace(k8s_pod_cpu_utilization_ratio'
                                        '{k8s_namespace_name="{namespace}"}, "component", "$1", "k8s_pod_name", '
                                        '"(.+)-[a-z0-9]+-[a-z0-9]+"))',
@@ -71,7 +73,9 @@ class CustomPolicy(Policy):
                 self.why = (f"cheaper at home: stay {d['stay']:.1f} vs home {d['home']:.1f} "
                             f"(migration {d['move']:.0f} included) over {d['horizon_s']:g} s")
         elif mode == "rule" and self.healthy >= int(self.param("return_sustain")):
-            fits = lib.breach_if_moved(a, comp, home) == 0.0
+            now = a.knowledge.get("demand_now_cores")
+            cores = None if now is None else float(now) * float(self.param("fit_margin"))
+            fits = lib.breach_if_moved(a, comp, home, cores) == 0.0
             if fits:
                 self.going_home = True
                 self.why = f"QoS healthy for {self.healthy} checks and {home} has room"

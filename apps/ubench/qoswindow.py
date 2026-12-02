@@ -7,6 +7,11 @@ QoS spec (the `qos` block of a scenario app):
   {"kind": "simple", "slo_ms": 300}
       fraction of requests whose end-to-end latency is within slo_ms; failed
       requests, and requests still in flight for longer than slo_ms, count as outside
+  {"kind": "graded", "slo_ms": 300, "tau_ms": 1000}
+      mean over the requests of a score: 1 within slo_ms, exp(-(latency - slo) / tau)
+      beyond it (tau_ms default 1000: 1 s of extra delay scores 0.37); failed
+      requests score 0, requests in flight count with their elapsed time. QoS then
+      falls gradually as a queue builds up instead of all at once
   {"kind": "composite", "terms": [{"metric": "latency", "slo_ms": 300, "weight": 0.6},
                                   {"metric": "throughput", "weight": 0.3},
                                   {"metric": "errors", "weight": 0.1}]}
@@ -15,6 +20,7 @@ QoS spec (the `qos` block of a scenario app):
 Every value is in 0..1, higher is better; an idle window scores 1.
 """
 import itertools
+import math
 import threading
 import time
 from collections import deque
@@ -28,10 +34,12 @@ def parse_spec(spec):
     kind = spec.get("kind", "simple")
     if kind == "simple":
         terms = [{"metric": "latency", "slo_ms": spec["slo_ms"], "weight": 1.0}]
+    elif kind == "graded":
+        terms = [{"metric": "latency", "slo_ms": spec["slo_ms"], "weight": 1.0}]
     elif kind == "composite":
         terms = list(spec.get("terms") or [])
     else:
-        raise ValueError(f"qos kind must be simple or composite (got {kind!r})")
+        raise ValueError(f"qos kind must be simple, graded or composite (got {kind!r})")
     weights, slo_s = {}, None
     for t in terms:
         m = t.get("metric")
@@ -56,6 +64,10 @@ class QosWindow:
 
     def __init__(self, spec=None, window_s=30.0):
         self.weights, self.slo_s = parse_spec(spec)
+        spec = spec or {}
+        self.tau_s = (float(spec.get("tau_ms", 1000)) / 1000.0) if spec.get("kind") == "graded" else None
+        if self.tau_s is not None and self.tau_s <= 0:
+            raise ValueError("qos tau_ms must be positive")
         self.window = float(window_s)
         self.arrivals = deque()          # t
         self.done = deque()              # (t, latency_s, ok)
@@ -93,7 +105,11 @@ class QosWindow:
         ok = sum(1 for _, _, k in done if k)
         failed = len(done) - ok
         terms = {}
-        if "latency" in self.weights:
+        if "latency" in self.weights and self.tau_s is not None:        # graded
+            scores = [self.score(lat) if k else 0.0 for _, lat, k in done]
+            scores += [self.score(now - s) for s in starts if now - s > self.slo_s]
+            terms["latency"] = sum(scores) / len(scores) if scores else 1.0
+        elif "latency" in self.weights:
             within = sum(1 for _, lat, k in done if k and lat <= self.slo_s)
             overdue = sum(1 for s in starts if now - s > self.slo_s)
             n = len(done) + overdue
@@ -104,6 +120,13 @@ class QosWindow:
             terms["errors"] = 1.0 - failed / len(done) if done else 1.0
         qos = sum(self.weights[m] * terms[m] for m in self.weights)
         return max(0.0, min(1.0, qos)), terms
+
+
+    def score(self, latency_s):
+        """Graded score of one request: 1 within the SLO, then exponential decay."""
+        if latency_s <= self.slo_s:
+            return 1.0
+        return math.exp(-(latency_s - self.slo_s) / self.tau_s)
 
 
 class OfferedCores:
