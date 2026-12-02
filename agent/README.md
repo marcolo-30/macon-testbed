@@ -59,40 +59,58 @@ stores `None`. Current metrics: `app_p95_ms`, `app_rps`, `node_cpu_cores`,
 
 ## Writing a policy
 
+A policy is the user's way to change how the agent decides, and so to compare
+strategies. It implements the three functions of the MACON interface; monitoring
+and execution stay in the agent:
+
 ```python
 # policies/example.py  (`Policy` is injected: no import needed)
+import policy_lib as lib              # helpers the agent offers (optional)
+
 class CustomPolicy(Policy):
-    def should_migrate(self):           # called every cycle
-        p95 = (self.agent.knowledge.get("app_p95_ms") or {}).get(self.agent.current_node)
-        return p95 is not None and p95 > self.params.get("p95_ms_max", 300)
+    def get_required_metrics(self):   # what the Monitor queries (PromQL)
+        return {"app_qos": 'avg(app_qos{app="{app}"})'}
 
-    def select_target_node(self):       # logical node name, or None to cancel
-        return self.agent.nodes[self.agent.current_node].get("parent")
+    def should_migrate(self):         # Analyze, every cycle: does the state need a move?
+        return self.agent.knowledge.get("app_qos", 1.0) < self.param("qos_min", 0.8)
 
-    def get_reason(self, target_node):  # free text, goes to the event log
-        return "p95 above the limit"
+    def select_target_node(self):     # Plan: where (a node, lib.REMOTE, or None to cancel)
+        node, scores = lib.best_node(self.agent, self.agent.target_component,
+                                     qos=self.agent.knowledge.get("app_qos"))
+        return node
 ```
 
-What a policy can read:
+- **Metrics**: placeholders `{app}`, `{namespace}`, `{component}`, `{cpu_s}` are
+  filled by the agent from the app conf, so a policy works for any application.
+  The agent always adds its own metrics (`node_cpu_cores`, `link_rtt_ms`). A policy
+  without `get_required_metrics()` uses `metrics.conf` (older policies).
+- **What the agent does, for every policy**: chooses the component to move (the
+  app conf's `migrable` components, lowest `priority` first, else the slowest
+  stage), asks other agents when `select_target_node()` returns `lib.REMOTE`
+  (Contract Net), decides which of its nodes it offers to them, and explains each
+  move in the event log (a policy may set `self.why` to add its own reason).
+- **What a policy can read**: `self.agent.knowledge` (metric values), `.nodes`
+  (`{name: {tier, parent, profile, ...}}`), `.placement` (`{component: node}`),
+  `.home` (where each component started), `.arrived` (when it last moved),
+  `.target_component`, and `self.params` / `self.param(name, default)` from
+  `policy.conf`. Keep state in the policy object (it is recreated when
+  `policy.conf` changes).
+- **Helpers** (`agent/policy_lib.py`): `demand`, `free`, `stay_free`, `score`,
+  `best_node` (best node of my domain, or REMOTE), `breach_if_moved`,
+  `go_home_by_cost`, `home_lent`.
 
-- `self.agent.current_node`: logical node of the app (`edge-1`, `fog-1`, ...).
-- `self.agent.nodes`: `{name: {k8s_name, tier, parent, profile, type}}`.
-- `self.agent.knowledge`: metric values from `metrics.conf`.
-- `self.params`: the `params` object of `policy.conf`.
+### Included
 
-Keep the state in the policy object (counters, last move time); it is created
-again when `policy.conf` changes.
+| Policy | When | Where |
+|---|---|---|
+| `passive` | never | - |
+| `reactive` | QoS < `qos_min` for `sustain` checks (default 1) | `best_node`; back home by cost (`return`: cost / rule / never) |
+| `proactive` | P(breach within H) >= `p_min` from a tree (`model`: .pkl or .json from `ml/train_tree.py`), QoS < `qos_min` as fallback | the same as `reactive` |
 
-### Included: `threshold`
-
-Reactive, with return and hysteresis (see the header of `policies/threshold.py`):
-
-- **Leave home** when the app's p95 stays above `p95_ms_max` (300 ms) for
-  `sustain` (3) cycles. Target: `sibling` (least-loaded edge under the same
-  fog), `parent` (the home node's fog) or a node name.
-- **Return home** when the CPU of the hosting node is below
-  `return_util_max` (0.6) x home capacity for `return_sustain` (6) cycles.
-- **Anti-flapping**: no move before `min_dwell_s` (60 s) after the last one.
+`reactive` and `proactive` share `select_target_node()`, so they differ only in
+when they act. Older policies (v0.4-v0.6: `threshold`, `qos_threshold`, `qos_cnp`,
+`proactive_trend`, `proactive_tree`) are in `policies/legacy/` and are selected as
+`legacy/<name>` to reproduce earlier results.
 
 ## Outputs
 

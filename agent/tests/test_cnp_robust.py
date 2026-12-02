@@ -451,7 +451,7 @@ class QosCnpBackoff(unittest.TestCase):
         agent.cnp = cnp.ContractNet(agent, lambda *a, **k: None,
                                     peers=["b@macon.local", "cloud@macon.local"],
                                     offer_nodes=["fog-1"])
-        return load_policy("qos_cnp", agent)
+        return load_policy("legacy/qos_cnp", agent)
 
     def test_exponential_backoff_and_resets(self):
         p = self.policy()

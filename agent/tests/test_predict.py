@@ -198,7 +198,7 @@ class StubPolicy:
 
 def load_policy(name, agent, params):
     path = os.path.join(AGENT_DIR, "policies", f"{name}.py")
-    spec = importlib.util.spec_from_file_location(f"test_predict_{name}", path)
+    spec = importlib.util.spec_from_file_location(f"test_predict_{name.replace(chr(47), chr(95))}", path)
     module = importlib.util.module_from_spec(spec)
     module.Policy = StubPolicy
     spec.loader.exec_module(module)
@@ -244,26 +244,26 @@ class Policies(unittest.TestCase):
     FALL = [1.0] * 8 + [0.97, 0.94, 0.91, 0.88, 0.85, 0.82, 0.78, 0.75, 0.72, 0.7, 0.7]
 
     def test_reactive_waits_for_three_cycles_below(self):
-        i, p = drive(load_policy("qos_threshold", stub_agent(), {}), self.FALL)
+        i, p = drive(load_policy("legacy/qos_threshold", stub_agent(), {}), self.FALL)
         self.assertEqual(i, self.FALL.index(0.78) + 2)
         self.assertIn("for 3 cycles", p.why)
 
     def test_trend_acts_before_the_breach(self):
-        i, p = drive(load_policy("proactive_trend", stub_agent(), {}), self.FALL)
+        i, p = drive(load_policy("legacy/proactive_trend", stub_agent(), {}), self.FALL)
         self.assertIsNotNone(i)
         self.assertLess(i, self.FALL.index(0.78))
         self.assertTrue(p.why.startswith("proactive (trend)"))
         self.assertEqual((p.next_component, p.next_node), ("analysis", "cloud-1"))
 
     def test_trend_quiet_when_flat(self):
-        i, _ = drive(load_policy("proactive_trend", stub_agent(), {}), [0.95] * 30, cpu=0.5, offered=0.5)
+        i, _ = drive(load_policy("legacy/proactive_trend", stub_agent(), {}), [0.95] * 30, cpu=0.5, offered=0.5)
         self.assertIsNone(i)
 
     def test_tree_acts_on_its_rule_and_disarms(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "m.json")
             json.dump(tree_json(), open(path, "w"))
-            policy = load_policy("proactive_tree", stub_agent(), {"model": path})
+            policy = load_policy("legacy/proactive_tree", stub_agent(), {"model": path})
             # load_ratio 1.5 > 1, arrivals rising fast: P = 0.9 from the 7th cycle on
             ramp = [1.0] * 12
             clock = [0.0]
@@ -287,7 +287,7 @@ class Policies(unittest.TestCase):
             self.assertIn("P(breach within 30 s) = 0.90", policy.why)
 
     def test_tree_without_model_falls_back_to_reactive(self):
-        p = load_policy("proactive_tree", stub_agent(), {"model": "/nonexistent.json"})
+        p = load_policy("legacy/proactive_tree", stub_agent(), {"model": "/nonexistent.json"})
         i, p = drive(p, self.FALL)
         self.assertEqual(i, self.FALL.index(0.78) + 2)
 

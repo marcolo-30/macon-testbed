@@ -4,7 +4,7 @@
 #   POLICY    policy file in agent/policies/ without .py, or "passive" (default)
 #   PARAMS    JSON object with the policy params (default {})
 #   APP_NODE  logical node where the app starts (default edge-1)
-# Usage: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{"p95_ms_max": 300}'
+# Usage: make experiment-prepare RUN=exp001 POLICY=legacy/threshold PARAMS='{"p95_ms_max": 300}'
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

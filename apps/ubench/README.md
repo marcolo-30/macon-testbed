@@ -31,6 +31,7 @@ services:
     state_mib: 64              # in-memory state, kept for the pod's life (default 0)
     restore_ms_per_mib: 10     # start-up delay per MiB of state (state transfer); default 0
     migrable: true             # the agent may move it (default false)
+    priority: 1                # optional: with several migrable services, the agent moves the lowest first
     tiers: [edge, fog, cloud]  # allowed tiers when moving (default: all)
     tier: edge                 # initial placement (or node: edge-2)
   store:

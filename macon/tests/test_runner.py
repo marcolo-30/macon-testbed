@@ -86,7 +86,7 @@ class RunLoop(unittest.TestCase):
                                                        "example-reactive-s1", "example-reactive-s2"])
             out = Path(tmp) / "example-reactive-s1"
             m = json.loads((out / "manifest.json").read_text())
-            self.assertEqual((m["arm"], m["seed"], m["policy"], m["git"]["sha"]), ("reactive", 1, "qos_cnp", "abc"))
+            self.assertEqual((m["arm"], m["seed"], m["policy"], m["git"]["sha"]), ("reactive", 1, "reactive", "abc"))
             self.assertTrue({"start", "load_start", "load_end", "end"} <= set(m["times"]))
             self.assertTrue((out / "events.jsonl").exists())
             self.assertTrue((out / "apps" / "app1" / "metrics.conf").exists())

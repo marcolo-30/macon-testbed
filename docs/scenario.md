@@ -37,7 +37,8 @@ apps:
       slo_ms: 300
     load: {profile: onoff-long, seed: 1, scale: 1.0}   # loadgen/profiles/<profile>.json
 agents:
-  policy: qos_cnp                  # policy of every domain agent: passive | qos_threshold | qos_cnp
+  policy: reactive                 # policy of every domain agent: passive | reactive | proactive
+                                   # (any file in agent/policies/; older ones in policies/legacy/)
   params: {}                       # policy params
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
 arms: [none, reactive]             # none = no agents; reactive = agents.policy; proactive = v0.8
@@ -123,6 +124,13 @@ its node, like the existing apps), one gauge:
       - {metric: errors, weight: 0.1}                   # 1 - error ratio
   ```
   Weights are normalised to sum 1.
+
+Two more series let a policy measure the load where it enters, so a saturated
+node does not hide it: `app_arrivals_total{app}` (counter, requests that reached
+the entry service, counted on arrival) and `app_stage_duration_seconds{app,
+component}` (histogram, time in each component without the downstream wait). The
+app conf gives each component's CPU seconds per request (`cpu_s`), so a policy
+can ask for its demand as `rate(app_arrivals_total{app="{app}"}[30s]) * {cpu_s}`.
 
 The app also exposes, per migrable component, its offered load in cores
 (`app_offered_cores{app, component}`) and its CPU use (`app_component_cpu_cores`

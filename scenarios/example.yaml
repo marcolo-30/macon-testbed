@@ -19,7 +19,7 @@ apps:
       slo_ms: 300
     load: {profile: onoff-long, seed: 1, scale: 1.0}
 agents:
-  policy: qos_cnp
+  policy: reactive
   params: {}
   cloud_agent: true
 arms: [none, reactive]

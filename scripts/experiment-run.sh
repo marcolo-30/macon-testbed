@@ -10,7 +10,7 @@
 #   ALLOW_DIRTY=1  run with uncommitted changes (the manifest records them)
 #   ALIGN_MIN  start each load at the next multiple of N minutes of the clock (default 0 = now),
 #              so runs fall on round times in Grafana (use a slot longer than one run)
-# Example: make experiment RUN=cmp POLICY=threshold PARAMS='{"p95_ms_max": 300}' PROFILE=onoff SEEDS="1 2 3"
+# Example: make experiment RUN=cmp POLICY=legacy/threshold PARAMS='{"p95_ms_max": 300}' PROFILE=onoff SEEDS="1 2 3"
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

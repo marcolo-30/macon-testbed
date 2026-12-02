@@ -713,7 +713,8 @@ class ParticipantBehaviour(CyclicBehaviour):
         elif cfp.get("deadline") and cfp["deadline"] < now:
             proposal, reason = None, "deadline_passed"
         else:
-            can_offer = getattr(getattr(cnp.agent, "policy", None), "can_offer", None)
+            can_offer = (getattr(getattr(cnp.agent, "policy", None), "can_offer", None)    # older policies
+                         or getattr(cnp.agent, "can_offer", None))
             candidates = cnp.candidates(cfp)
             kept = [c for c in candidates if can_offer and not can_offer(c["node"])]
             candidates = [c for c in candidates if c not in kept]

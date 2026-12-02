@@ -15,6 +15,7 @@ services:
     calls: [store]
     state_mib: 64
     migrable: true
+    priority: 1                      # the component the agent moves first (only one here)
     tiers: [edge, fog, cloud]
     tier: edge
   store:

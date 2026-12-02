@@ -64,7 +64,7 @@ agent-stop:    ## Stop the agent (the rest of the stack keeps running)
 	docker compose --profile agent stop agent
 
 ##@ MAS: two independent agents (sites hosp-a, hosp-b; needs both sites deployed)
-mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=qos_threshold] [PARAMS='{...}']
+mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=legacy/qos_threshold] [PARAMS='{...}']
 	./scripts/mas-agents.sh
 
 mas-up: mas-prepare  ## Start agent-a and agent-b: make mas-up [RUN=mas001] (events in results/<RUN>-a, -b)
@@ -181,13 +181,13 @@ verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to c
 .PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot compare
 
 ##@ Experiments
-experiment:    ## Full runs: make experiment RUN=cmp POLICY=threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
+experiment:    ## Full runs: make experiment RUN=cmp POLICY=legacy/threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
 	@./scripts/experiment-run.sh
 
 experiments-table:  ## All runs -> results/summary.csv, mean +- sd per policy and profile
 	@./scripts/experiments-table.py
 
-experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
+experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=legacy/threshold PARAMS='{...}'
 	@./scripts/experiment-prepare.sh
 
 experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window: make experiment-collect RUN=exp001 [POST_S=60]

@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import signal
+import time
 
 import spade
 from kubernetes import client, config
@@ -222,30 +223,41 @@ def fmt(value):
 # --- Policies ---------------------------------------------------------------
 
 class Policy:
-    """Base class. Policy files in policies/ must define `CustomPolicy(Policy)`.
+    """The user's interface to the agent. Policy files in policies/ define
+    `CustomPolicy(Policy)` (`Policy` is injected, no import needed) with the three
+    functions of the MACON paper; monitoring and execution stay in the agent:
 
-    `Policy` is injected into the policy module, so files need no import.
-    `self.params` holds the "params" object from policy.conf.
-    Node names are logical (edge-1, fog-1, cloud-1...).
+      get_required_metrics()  {name: PromQL | {"query", "type", "node_label"}}: what the
+                              Monitor queries. Placeholders filled from the app conf:
+                              {app}, {namespace}, {component}, {cpu_s}. None = use
+                              metrics.conf (older policies).
+      should_migrate()        Analyze: does the current state need a migration?
+      select_target_node()    Plan: where to move self.agent.target_component.
+
+    The agent decides which component to move (app conf: migrable, priority), negotiates
+    with other agents when select_target_node() returns policy_lib.REMOTE, decides which
+    of its nodes it offers to them, and explains each decision. A policy may set
+    `self.why` (text) to add its own reason. Helpers for policies: agent/policy_lib.py.
+    `self.params` holds the "params" object from policy.conf. Node names are logical.
     """
     params = {}
+    why = ""
 
     def __init__(self, agent):
         self.agent = agent
 
+    def param(self, name, default=None):
+        return self.params.get(name, getattr(self, "DEFAULTS", {}).get(name, default))
+
+    def get_required_metrics(self):
+        return None
+
     def should_migrate(self):
         raise NotImplementedError
-
-    def select_component(self):
-        """What to move. Default: the primary component (single-component apps)."""
-        return self.agent.primary
 
     def select_target_node(self):
         """Where to move self.agent.target_component."""
         raise NotImplementedError
-
-    def get_reason(self, target_node):
-        return "Policy decision"
 
 
 class PassivePolicy(Policy):
@@ -298,7 +310,7 @@ class MonitorBehaviour(PeriodicBehaviour):
                 return
 
             if name:
-                spec = importlib.util.spec_from_file_location(f"macon_policy_{name}", path)
+                spec = importlib.util.spec_from_file_location(f"macon_policy_{name.replace('/', '_')}", path)
                 module = importlib.util.module_from_spec(spec)
                 module.Policy = Policy
                 spec.loader.exec_module(module)
@@ -316,9 +328,23 @@ class MonitorBehaviour(PeriodicBehaviour):
             # The previous policy stays active.
             print(f"[Monitor] ❌ Error cargando policy: {e}")
 
-    # metrics.conf: {"name": {"query": "promql", "type": "scalar|per_node", "node_label": "..."}}
+    # Metrics: the policy's get_required_metrics() (placeholders filled from the app conf)
+    # plus the agent's own; a policy without it uses metrics.conf:
+    # {"name": {"query": "promql", "type": "scalar|per_node", "node_label": "..."}}
     def check_for_metrics_change(self):
         agent = self.agent
+        try:
+            wanted = agent.policy.get_required_metrics()
+        except Exception as e:
+            print(f"[Monitor] ❌ get_required_metrics: {e!r}")
+            wanted = None
+        if wanted is not None:
+            metrics = {**agent.own_metrics(), **{n: agent.fill(q) for n, q in wanted.items()}}
+            if metrics != agent.active_metrics:
+                agent.active_metrics = metrics
+                agent.current_metrics_mtime = -1.0           # metrics.conf no longer in use
+                log_event("metrics_changed", metrics=list(metrics), source="policy")
+            return
         try:
             mtime = os.path.getmtime(agent.metrics_conf_path)
             if mtime == agent.current_metrics_mtime:
@@ -370,6 +396,13 @@ class MonitorBehaviour(PeriodicBehaviour):
             if any(k and k not in agent.k8s_to_logical for k in placement.values()):
                 await loop.run_in_executor(None, agent.refresh_inventory)
             agent.placement = {c: agent.k8s_to_logical.get(k, k) for c, k in placement.items() if k}
+            now = time.monotonic()
+            for c, where in agent.placement.items():
+                agent.home.setdefault(c, where)               # where it started: its home
+                if where != agent.last_seen.get(c):
+                    if agent.last_seen.get(c) is not None:
+                        agent.arrived[c] = now                # moved since the last cycle
+                    agent.last_seen[c] = where
             agent.current_node = (agent.placement.get(agent.primary, "unknown") if agent.components
                                   else agent.agent_node or "none")
         except Exception as e:
@@ -400,15 +433,20 @@ class PlanBehaviour(OneShotBehaviour):
         agent = self.agent
         component, target, reason, via = None, None, None, "local"
         try:
-            component = agent.policy.select_component()                 # what
+            legacy = getattr(agent.policy, "select_component", None)
+            component = legacy() if legacy else agent.choose_component()   # what (agent)
             agent.target_component = component
             if component in agent.components and agent.components[component].get("migrable", True):
                 target = agent.policy.select_target_node()               # where
                 if target == cnp.REMOTE:      # outside my site: Contract Net with PEERS
                     via = "contract-net"
-                    target = (await agent.cnp.negotiate(self, agent.policy.cnp_request(component))
-                              if agent.cnp else None)
-            reason = agent.policy.get_reason(target) if target else None
+                    request = (agent.policy.cnp_request(component) if hasattr(agent.policy, "cnp_request")
+                               else agent.cnp_request(component))
+                    agent.last_cfp[component] = time.monotonic()
+                    target = (await agent.cnp.negotiate(self, request) if agent.cnp else None)
+            if target:
+                legacy = getattr(agent.policy, "get_reason", None)
+                reason = legacy(target) if legacy else agent.explain(component, target)
         except Exception as e:
             print(f"[Plan] ❌ Error en la policy: {e!r}")
 
@@ -557,6 +595,74 @@ class ClusterAgent(spade.agent.Agent):
         log_event("kubeconfig_loaded", server=cfg.host, nodes=sorted(self.nodes))
         return True
 
+    # --- what the agent does for every policy ------------------------------------
+    def own_metrics(self):
+        """Metrics the agent always reads (node CPU and link RTT: placement and MAS)."""
+        return {
+            "node_cpu_cores": {"query": "k8s_node_cpu_utilization_ratio", "type": "per_node",
+                               "node_label": self.label_keys.get("name_metric", "continuum_node")},
+            "link_rtt_ms": {"query": "histogram_quantile(0.5, sum by (le, continuum_node, peer_node) "
+                                     "(rate(netprobe_rtt_seconds_bucket[1m]))) * 1000",
+                            "type": "per_node", "node_label": ["continuum_node", "peer_node"]},
+        }
+
+    def fill(self, metric):
+        """A policy metric with {app} {namespace} {component} {cpu_s} replaced (PromQL
+        has braces, so this is a plain replace, not str.format)."""
+        cfg = {"query": metric, "type": "scalar"} if isinstance(metric, str) else dict(metric)
+        spec = self.components.get(self.primary, {}) if self.primary else {}
+        for key, value in (("{app}", getattr(self, "app_name", "") or ""), ("{namespace}", self.namespace),
+                           ("{component}", self.primary or ""), ("{cpu_s}", str(spec.get("cpu_s", 0)))):
+            cfg["query"] = cfg["query"].replace(key, value)
+        return cfg
+
+    def choose_component(self):
+        """What to move: the migrable component with the lowest `priority` in the app
+        conf; among equals, the one whose stage time grew most (stage_s), else the first."""
+        moving = [c for c, s in self.components.items() if s.get("migrable")]
+        if not moving:
+            return self.primary
+        best = min(self.components[c].get("priority", 1_000_000) for c in moving)
+        tied = [c for c in moving if self.components[c].get("priority", 1_000_000) == best]
+        stages = self.knowledge.get("stage_s") or {}
+        if len(tied) > 1 and isinstance(stages, dict) and stages:
+            return max(tied, key=lambda c: stages.get(c) or 0.0)
+        return tied[0]
+
+    def can_offer(self, node):
+        """Contract Net, participant side: may another agent use this node of mine?
+        Not while I migrate; not while my app needs it (QoS low and a component of mine
+        runs there); yes when my component left it (it comes back only if there is room)."""
+        if self.migration_in_flight:
+            return False
+        if any(self.home.get(c) == node and self.placement.get(c) != node for c in self.components):
+            return True
+        qos = self.knowledge.get("app_qos")
+        mine = any(self.placement.get(c) == node for c in self.components)
+        return not (mine and qos is not None and qos < 0.8)
+
+    def cnp_request(self, component):
+        """The CFP for `component` when the policy chose REMOTE."""
+        import policy_lib
+        spec = self.components[component]
+        return {"component": component, "demand_cores": round(policy_lib.demand(self, component), 3),
+                "state_mib": spec.get("state_mib"), "tiers": spec.get("tiers"),
+                "origin": self.placement.get(component), "peer_nodes": policy_lib.peers_of(self, component),
+                "namespace": self.namespace, "selector": spec.get("selector"),
+                "weights": policy_lib.WEIGHTS, "min_score": getattr(self, "cfp_min_score", None)}
+
+    def explain(self, component, target):
+        """The reason of a migration, in words: what was seen and what was decided."""
+        qos = self.knowledge.get("app_qos")
+        here = self.placement.get(component)
+        bits = [f"{self.policy_name}"]
+        if qos is not None:
+            bits.append(f"app QoS {qos:.2f}")
+        if getattr(self.policy, "why", ""):
+            bits.append(self.policy.why)
+        bits.append(f"{component}: {here} -> {target}" + (" (home)" if self.home.get(component) == target else ""))
+        return "; ".join(bits)
+
     async def setup(self):
         env = os.environ.get
         self.knowledge = {}
@@ -591,11 +697,13 @@ class ClusterAgent(spade.agent.Agent):
         # component from APP_DEPLOYMENT / APP_LABEL_SELECTOR (qos-app).
         self.components = self.load_components(os.path.join(config_dir, env("APP_CONF") or "app.conf"))
         # No components (e.g. the cloud agent): monitor-only, Analyze/Plan/Execute do nothing.
-        self.primary = next((c for c, s in self.components.items() if s.get("migrable", True)),
-                            next(iter(self.components), None))
+        moving = sorted((c for c, s in self.components.items() if s.get("migrable", True)),
+                        key=lambda c: self.components[c].get("priority", 1_000_000))
+        self.primary = moving[0] if moving else next(iter(self.components), None)
         # Node this agent answers for when it manages no app (AGENT_NODE, e.g. cloud-1).
         self.agent_node = env("AGENT_NODE", "")
         self.placement = {}
+        self.home, self.last_seen, self.arrived, self.last_cfp = {}, {}, {}, {}
         self.target_component = self.primary
         self.policy = PassivePolicy(self)
         self.policy_name = "passive"

@@ -127,7 +127,13 @@ def build_app():
     stage = meter.create_histogram("ubench.stage.duration", unit="s",
                                    description="Time in this service per request, without the downstream wait")
     e2e = meter.create_histogram("ubench.e2e.duration", unit="s", description="End-to-end latency (entry only)")
+    # Contract (docs/scenario.md): the same stage time under an app-independent name
+    app_stage = meter.create_histogram("app.stage.duration", unit="s",
+                                       description="Time in this component per request, without the downstream wait")
     requests = meter.create_counter("ubench.requests", description="Requests served")
+    # Contract (docs/scenario.md): requests that reached the app, counted at the entry when
+    # they arrive (not when served), so saturation does not hide the offered load.
+    arrivals = meter.create_counter("app.arrivals", description="Requests arrived at the entry") if is_entry else None
     meter.create_observable_gauge("app.offered.cores", callbacks=[lambda o: [Observation(offered.value())]],
                                   description="Arrival rate x mean CPU time per request")
     meter.create_observable_gauge("ubench.state.bytes", callbacks=[
@@ -183,6 +189,8 @@ def build_app():
         loop = asyncio.get_running_loop()
         t0 = time.time()
         token = qos.arrive(t0) if is_entry else None
+        if arrivals is not None:
+            arrivals.add(1)
         offered.arrive(t0)
         ok, cpu, waited = True, 0.0, 0.0
         try:
@@ -210,6 +218,7 @@ def build_app():
             ok = False
         now = time.time()
         stage.record(max(0.0, now - t0 - waited))
+        app_stage.record(max(0.0, now - t0 - waited))
         requests.add(1, {"status": "ok" if ok else "error"})
         if is_entry:
             e2e.record(qos.finish(token, ok, now), {"status": "ok" if ok else "error"})
@@ -230,7 +239,7 @@ def telemetry(service):
     from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
     from opentelemetry.sdk.resources import Resource
     views = [View(instrument_name=n, aggregation=ExplicitBucketHistogramAggregation(BUCKETS))
-             for n in ("ubench.stage.duration", "ubench.e2e.duration")]
+             for n in ("ubench.stage.duration", "ubench.e2e.duration", "app.stage.duration")]
     provider = MeterProvider(
         resource=Resource.create({"service.instance.id": f"{socket.gethostname()}-{os.getpid()}",
                                   "component": service}),

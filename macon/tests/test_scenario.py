@@ -149,7 +149,7 @@ class Validation(unittest.TestCase):
     def test_policy_must_exist(self):
         with self.assertRaisesRegex(ScenarioError, "agent/policies/nope.py not found"):
             sc(agents={"policy": "nope"})
-        sc(agents={"policy": "qos_cnp"})
+        sc(agents={"policy": "reactive"})
 
     def test_arms_and_seeds(self):
         with self.assertRaisesRegex(ScenarioError, "proactive arrives in v0.8"):

@@ -78,7 +78,7 @@ class CostReturn(unittest.TestCase):
         return [("fog-1", knowledge(1.0, 0.8, 0.5))] + [("cloud-1", k)] * n
 
     def test_returns_when_home_has_room(self):
-        p = load_policy("qos_threshold", stub_agent(), dict(self.PARAMS))
+        p = load_policy("legacy/qos_threshold", stub_agent(), dict(self.PARAMS))
         # 0.8 cores over 300 s: cloud 48 vs fog 24 + move 15
         acted = run_cycles(p, self.away(10, knowledge(1.0, home_cpu=0.2, offered=0.8)))
         self.assertTrue(acted)
@@ -87,13 +87,13 @@ class CostReturn(unittest.TestCase):
         self.assertIn("cost: stay", p.why)
 
     def test_stays_while_the_load_would_not_fit_at_home(self):
-        p = load_policy("qos_threshold", stub_agent(), dict(self.PARAMS))
+        p = load_policy("legacy/qos_threshold", stub_agent(), dict(self.PARAMS))
         acted = run_cycles(p, self.away(20, knowledge(1.0, home_cpu=0.2, offered=2.5)))
         self.assertEqual(acted, [])                                      # 2.5 cores > 1.8 free at home
 
     def test_rule_mode_returns_anyway(self):
         params = dict(self.PARAMS, return_mode="rule")
-        p = load_policy("qos_threshold", stub_agent(), params)
+        p = load_policy("legacy/qos_threshold", stub_agent(), params)
         acted = run_cycles(p, self.away(20, knowledge(1.0, home_cpu=0.2, offered=2.5)))
         self.assertTrue(acted)                                           # the old rule ignores the load
 
@@ -105,7 +105,7 @@ class CostReturn(unittest.TestCase):
             json.dump(tree_json(), open(path, "w"))
             for offered, expect_home in ((3.0, False), (1.0, True)):
                 params = dict(self.PARAMS, model=path)
-                p = load_policy("proactive_tree", stub_agent(), params)
+                p = load_policy("legacy/proactive_tree", stub_agent(), params)
                 ks = [knowledge(1.0, home_cpu=0.1, offered=offered, own=min(offered, 1.0))] * 12
                 acted = run_cycles(p, [("fog-1", knowledge(1.0, 0.8, 0.5))] + [("cloud-1", k) for k in ks])
                 went_home = any(node == "fog-1" for _, node in acted)
@@ -115,7 +115,7 @@ class CostReturn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "m.json")
             json.dump(tree_json(), open(path, "w"))
-            p = load_policy("proactive_tree", stub_agent(), {"model": path})
+            p = load_policy("legacy/proactive_tree", stub_agent(), {"model": path})
             p.agent.placement["analysis"] = "cloud-1"
             from predict_tree import load_model
             p.model = load_model(path)
@@ -129,7 +129,7 @@ class CostReturn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "m.json")
             json.dump(tree_json(), open(path, "w"))
-            p = load_policy("proactive_tree", stub_agent(), {"model": path})
+            p = load_policy("legacy/proactive_tree", stub_agent(), {"model": path})
             p.armed = False
             p.watched_node = "fog-1"
             p.agent.placement["analysis"] = "cloud-1"

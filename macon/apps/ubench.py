@@ -21,7 +21,7 @@ CONTEXT = "apps/ubench"
 PORT = 8080
 JOB_KEYS = {"cpu": ("ms",), "memory": ("mib",), "io": ("kib",), "sleep": ("ms",)}
 SERVICE_KEYS = {"job", "calls", "mode", "response_kib", "state_mib", "restore_ms_per_mib", "migrable",
-                "tiers", "tier", "node", "workers", "timeout_s"}
+                "tiers", "tier", "node", "workers", "timeout_s", "priority"}
 NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,40}[a-z0-9])?$")
 
 
@@ -166,8 +166,17 @@ def agent_conf(app, scenario):
             c["tiers"] = list(svc.get("tiers") or common.TIERS)
         c["peers"] = peers(graph, name)
         c["state_mib"] = float(svc.get("state_mib", 0))
+        c["cpu_s"] = cpu_s_per_request(svc)       # CPU per request: demand = arrivals x cpu_s
+        if "priority" in svc:
+            c["priority"] = int(svc["priority"])  # which migrable component the agent moves first
         comps[name] = c
-    return {"name": app["name"], "components": comps}
+    return {"name": app["name"], "namespace": app["namespace"], "components": comps}
+
+
+def cpu_s_per_request(svc):
+    jobs = svc.get("job") or []
+    jobs = jobs if isinstance(jobs, list) else [jobs]
+    return round(sum(float(j.get("ms", 0)) for j in jobs if j.get("type") == "cpu") / 1000.0, 6)
 
 
 def migrable(graph):

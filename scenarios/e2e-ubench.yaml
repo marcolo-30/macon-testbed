@@ -18,7 +18,7 @@ apps:
     qos: {kind: simple, slo_ms: 300}
     load: {profile: onoff, seed: 1, scale: 1.3}
 agents:
-  policy: qos_cnp
+  policy: reactive
   params: {}
   cloud_agent: true
 arms: [none, reactive]

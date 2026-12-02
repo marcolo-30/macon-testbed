@@ -169,7 +169,7 @@ class TestUbench(unittest.TestCase):
         logic = c["components"]["logic"]
         self.assertEqual(logic, {"deployment": "logic", "selector": "app=shop,component=logic", "migrable": True,
                                  "tiers": ["edge", "fog", "cloud"], "peers": ["gateway", "store"],
-                                 "state_mib": 64.0})
+                                 "state_mib": 64.0, "cpu_s": 0.03, "priority": 1})
         self.assertFalse(c["components"]["gateway"]["migrable"])
         json.dumps(c)
 
