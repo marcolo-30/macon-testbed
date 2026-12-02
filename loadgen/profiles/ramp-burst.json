@@ -1,0 +1,14 @@
+{
+  "description": "Three bursts that build up gradually: ramp in 60-75 s to just above what one edge core serves (chain-3: ~27-30 req/s), plateau, ramp down, quiet. QoS degrades over tens of seconds instead of at once, so a trend is visible before the breach.",
+  "start_rate": 6,
+  "max_rate": 60,
+  "cycles": 3,
+  "resolution_s": 5,
+  "cpu_ms": {"mean": 50, "jitter": 0.1},
+  "segments": [
+    {"type": "hold", "rate": [5, 8], "duration": [40, 50]},
+    {"type": "ramp", "to": [28, 31], "duration": [60, 75]},
+    {"type": "hold", "rate": [28, 31], "duration": [40, 60]},
+    {"type": "ramp", "to": [5, 8], "duration": [45, 60]}
+  ]
+}
