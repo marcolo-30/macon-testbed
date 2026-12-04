@@ -63,7 +63,6 @@ EVENT_PREFIX = "MACON_EVENT "
 # reactive (agents.policy), or the name of any policy in agent/policies/ (e.g. proactive,
 # passive). Per-arm params: agents.arm_params.<arm>, merged over agents.params.
 NO_AGENT_ARMS = ("none", "cloud")
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Generic metrics every agent needs (Contract Net and the qos_* policies):
 # node CPU in cores and the median link RTT. An app's metrics_conf may override them.
