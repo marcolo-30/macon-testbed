@@ -8,7 +8,10 @@
 #   reactive.py: by cost (P(breach at home) from the model where the demand would not
 #   fit) or by rule (QoS healthy and the current load fits at home).
 # select_target_node: the same as reactive.py (policy_lib.best_node), so the two
-#   policies differ only in when they act.
+#   policies differ only in when they act; except that after an alarm the demand is at
+#   least what the component can use where it is: the model predicts that this node will
+#   not be enough, while the measured demand (5 min peak) still lags behind an early ramp
+#   (dash-check7: it moved to edge-2, the same size as edge-1, and broke there).
 # Params: see DEFAULTS; `model` (.pkl from ml/train_tree.py, or its .json) is required.
 import os
 import time
@@ -134,9 +137,12 @@ class CustomPolicy(Policy):
         if self.going_home:
             return a.home.get(comp)
         qos = a.knowledge.get("app_qos")
-        if self.p is not None and qos is not None:      # a breach is expected: QoS here = 1 - P
-            qos = min(qos, 1.0 - self.p)
-        node, scores = lib.best_node(a, comp, qos=qos,
+        need = None
+        if self.p is not None:                          # a breach is expected here
+            if qos is not None:                         # QoS here = 1 - P
+                qos = min(qos, 1.0 - self.p)
+            need = max(lib.demand(a, comp), lib.stay_free(a, comp))   # the load ahead outgrows this node
+        node, scores = lib.best_node(a, comp, qos=qos, need=need,
                                      qos_min=float(self.param("qos_min")), margin=float(self.param("margin")),
                                      local_min_fit=float(self.param("local_min_fit")),
                                      fit_margin=float(self.param("fit_margin")))

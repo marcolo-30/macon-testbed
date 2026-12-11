@@ -222,6 +222,20 @@ class Proactive(unittest.TestCase):
             self.assertTrue(all(k["app_qos"] == 1.0 for k in ramp[:out[0][0] + 1]))   # QoS still fine
             self.assertIn("P(QoS breach within 30 s) = 0.90", p.whys[0])
 
+    def test_early_alarm_picks_a_node_for_the_load_ahead(self):
+        """dash-check7, 1st burst: the alarm fires early in the ramp, when the measured
+        demand (0.5-0.6 cores) still fits on edge-2 (1 core). The breach is predicted
+        because edge-1 (1 core) will not be enough, so a 1-core node will not be either:
+        the target must be fog-1."""
+        with tempfile.TemporaryDirectory() as d:
+            p = load("proactive", stub_agent(), {"model": tree_model(os.path.join(d, "m.json"))})
+            ramp = [knowledge(1.0, edge1_cpu=0.3 + 0.04 * i, demand=0.3 + 0.04 * i, own=0.3 + 0.04 * i,
+                              arrivals=10 + 4 * i) for i in range(10)]
+            out = cycles(p, ramp)
+            self.assertEqual(len(out), 1)
+            self.assertLess(ramp[out[0][0]]["demand_cores"] * 1.1 * 1.3, 0.95)   # edge-2 "fits" the demand seen
+            self.assertEqual(out[0][1], "fog-1")
+
     def test_quiet_without_alarm(self):
         with tempfile.TemporaryDirectory() as d:
             p = load("proactive", stub_agent(), {"model": tree_model(os.path.join(d, "m.json"))})
