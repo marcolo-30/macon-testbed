@@ -3,7 +3,9 @@
 Inputs, in DIR (default docs/results/ub-4arms): runs.json from `macon report`, and
 timeseries.json (QoS and offered load of seed 11, exported from Prometheus).
 Outputs: DIR/figures/fig*.pdf and .png (300 dpi).
-Usage: python scripts/paper_figures.py [DIR]   (drawn with matplotlib 3.11.2)
+Usage: python scripts/paper_figures.py [DIR] [--exclude SEED,...]   (drawn with matplotlib 3.11.2)
+--exclude drops those seeds from every arm (the comparison stays paired); outputs go to
+DIR/figures-excl-s<seeds>/.
 """
 import json
 import os
@@ -15,8 +17,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(REPO, "docs", "results", "ub-4arms")
-HERE = os.path.join(DATA, "figures")
+args = sys.argv[1:]
+EXCLUDE = []
+if "--exclude" in args:
+    i = args.index("--exclude")
+    EXCLUDE = [int(x) for x in args[i + 1].split(",")]
+    del args[i:i + 2]
+DATA = os.path.abspath(args[0]) if args else os.path.join(REPO, "docs", "results", "ub-4arms")
+HERE = os.path.join(DATA, "figures" + (f"-excl-s{'-'.join(map(str, EXCLUDE))}" if EXCLUDE else ""))
 os.makedirs(HERE, exist_ok=True)
 RUNS = json.load(open(os.path.join(DATA, "runs.json")))
 RUNS = RUNS if isinstance(RUNS, list) else RUNS["runs"]
@@ -28,7 +36,11 @@ LABEL = {"none": "No agent", "cloud": "Cloud (static)", "reactive": "Reactive", 
 COLOR = {"proactive": "#257de0", "reactive": "#f47230", "cloud": "#00b894", "none": "#8a8a8a"}
 MARKER = {"none": "s", "cloud": "D", "reactive": "^", "proactive": "o"}   # second encoding (print/CVD)
 INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
+RUNS = [r for r in RUNS if r["seed"] not in EXCLUDE]
 SEEDS = sorted({r["seed"] for r in RUNS})
+SEED_TXT = (f"{min(SEEDS + EXCLUDE)}-{max(SEEDS + EXCLUDE)} without {', '.join(map(str, EXCLUDE))}"
+            if EXCLUDE else f"{SEEDS[0]}-{SEEDS[-1]}")
+EXCL_TXT = ""
 
 plt.rcParams.update({
     "font.family": "DejaVu Sans", "font.size": 8, "axes.titlesize": 8.5, "axes.labelsize": 8,
@@ -77,7 +89,7 @@ a1.set_title("(a) Mean QoS per run", loc="left")
 paired_strip(a2, "t_qos_lt_0_8", "Time with QoS < 0.8 (s)", lambda m: f"{m:.0f} s")
 a2.set_ylim(-15, 470)
 a2.set_title("(b) Time below the QoS target", loc="left")
-fig.text(0.5, -0.04, f"n = {len(SEEDS)} seeds ({SEEDS[0]}-{SEEDS[-1]}), same load per seed in every arm; "
+fig.text(0.5, -0.04, f"n = {len(SEEDS)} seeds ({SEED_TXT}){EXCL_TXT}, same load per seed in every arm; "
          "grey lines join runs of the same seed; black bar = median.", ha="center", fontsize=7, color=INK2)
 fig.tight_layout()
 save(fig, "fig1_qos_paired")
@@ -98,7 +110,7 @@ ax.set_xlabel("Cost (core-seconds weighted by tier price)")
 ax.set_ylabel("Mean QoS (0-1)")
 ax.set_ylim(0.5, 1.03)
 ax.legend(loc="lower right", frameon=False, handletextpad=0.3, borderaxespad=0.2)
-ax.set_title("QoS vs cost (median of 10 seeds, large marker)", loc="left")
+ax.set_title(f"QoS vs cost (median of {len(SEEDS)} seeds, large marker)", loc="left")
 fig.tight_layout()
 save(fig, "fig2_qos_cost")
 
