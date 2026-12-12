@@ -3,7 +3,7 @@
 #   list nodes                    -> inventory from the continuum/* labels
 #   list pods in apps             -> where the app runs, rollout progress
 #   get/patch deployments qos-app, onco-analysis  -> migrate (nodeSelector continuum/name)
-# workloads/main.tf applies this and writes workloads/.generated/kubeconfig-macon-agent.yaml
+# macon/workloads.py (make apps-up) applies this and writes workloads/.generated/kubeconfig-macon-agent.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: macon-agent, namespace: apps }
