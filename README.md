@@ -19,7 +19,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.7.0` (2026-12-12)
+**Current version:** `v0.8.0` (2026-12-12)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -31,7 +31,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
-| `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | In progress |
+| `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Done |
 | `v0.9.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
@@ -362,12 +362,22 @@ Grafana dashboard `Continuum / MAS (multi-agent)`: a table of migrations (what m
 
 In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml`. Both are solved in v0.7.0 (agents as pods, generated from a scenario).
 
-### Bring your own application (v0.8.0, in progress)
+### Bring your own application (v0.8.0)
 
 - **`type: container`**: declare your app's components in a spec (images pinned by digest, or a local `build`; port, migrable components, the endpoint the load hits). The app exports the QoS contract (`app_qos` and a few metrics, [`apps/sdk/README.md`](apps/sdk/README.md); Python SDK in `apps/sdk/python`). Example: `apps/examples/hello`, `scenarios/byoa-hello.yaml`.
 - **Node and link profiles in the scenario**: `topology.tier_profiles`, `topology.link_profiles` and per-node `cpus` / `memory_mb` / `profile` (`topology.nodes`, or on `fogs.<fog>`), merged over the `infra/variables.tf` defaults (`scenarios/hetero.yaml`). A changed CPU quota needs its own profile name; the agents receive the `{profile: cores}` table. `python3 -m macon verify scenarios/<x>.yaml` checks the cluster against the scenario's limits and design RTTs.
 - **Guide and check**: [`docs/bring-your-own-app.md`](docs/bring-your-own-app.md), templates in `scenarios/templates/`; `python3 -m macon validate scenarios/<x>.yaml --live` checks in Prometheus that the deployed apps export the contract.
 - **Several apps per agent**: the domain agent manages every app of its domain (`agents.per_app.<app>: {priority, params}`), one migration at a time across them; capacity and Contract Net offers are counted across its apps. Single-app runs behave as in v0.7.
+
+Checks on the cluster (one seed each; they validate the mechanisms, figures and data in `docs/results/`):
+
+| Scenario | What it shows | No agent | Reactive |
+|---|---|---|---|
+| [`byoa-hello`](scenarios/byoa-hello.yaml) | an app declared only in YAML (`type: container`), the agent moves its migrable component | QoS 0.644 | **0.963** (1 migration) |
+| [`two-apps`](docs/results/two-apps/) | one agent, two apps competing for fog-1; one migration at a time, the second app goes elsewhere | ub1 0.495, hello 0.646 | **0.845, 0.757** |
+| [`hetero`](docs/results/hetero/) | nodes and links of one tier differ; `macon verify` checks them; the agent picks the 2-core edge-2 | QoS 0.389 | **0.934** (1 migration) |
+
+The two-apps test found a ping-pong (a component left a node again before its QoS window had renewed): the dwell time now counts from Ready on the target, and a component does not return within `revisit_s` (300 s) to a node it just left, except home. This also changes single-app decisions; the v0.7 numbers are reproduced at tag `v0.7.0`.
 
 ## 5. Troubleshooting
 
