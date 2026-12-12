@@ -6,7 +6,7 @@ Per run (window: load start .. end of the run, from manifest.json; read-only
 Prometheus queries every 5 s):
   qos_mean, qos_min        application QoS (app_qos; averaged over the apps)
   t_qos_ge_0_9, t_qos_ge_0_5, t_qos_lt_0_8   seconds at each level
-  p95_max_s                worst end-to-end p95 (ubench)
+  p95_max_s                worst end-to-end p95 (ubench, or the contract's app_e2e_duration_seconds)
   migrations, pause_s      moves done by the agents and the seconds they took
   cores_s_<tier>           core-seconds the app's pods used on each tier (edge/fog/cloud)
   cost_units               sum of core-seconds x tier price (edge 1, fog 2, cloud 4)
@@ -95,7 +95,7 @@ def run_row(run_dir, sc, url):
            "qos_mean": scalar(url, f"avg_over_time(({qos})[{rng}:{STEP}s])", e),
            "qos_min": scalar(url, f"min_over_time(({qos})[{rng}:{STEP}s])", e),
            "p95_max_s": scalar(url, f'max_over_time((histogram_quantile(0.95, sum by (le) (rate('
-                                    f'ubench_e2e_duration_seconds_bucket{{app=~"{apps}"}}[30s]))))[{rng}:{STEP}s])', e)}
+                                    f'{{__name__=~"ubench_e2e_duration_seconds_bucket|app_e2e_duration_seconds_bucket",app=~"{apps}"}}[30s]))))[{rng}:{STEP}s])', e)}
     for key, cond in (("t_qos_ge_0_9", ">= bool 0.9"), ("t_qos_ge_0_5", ">= bool 0.5"), ("t_qos_lt_0_8", "< bool 0.8")):
         row[key] = scalar(url, f"sum_over_time((({qos}) {cond})[{rng}:{STEP}s]) * {STEP}", e, 0.0)
     cost = 0.0

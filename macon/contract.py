@@ -52,8 +52,10 @@ def check_app(app, scenario, q, window_s=120, log=print):
     if not qos:
         out.append((FAIL, f"app_qos{{{sel}}}: no series in the last {window_s} s (deployed? exporting to the node's OTel agent?)"))
     else:
-        if len(qos) > 1:
-            out.append((WARN, f"app_qos: {len(qos)} series (expected one, from the entry component)"))
+        sources = {(x["metric"].get("component"), x["metric"].get("continuum_node")) for x in qos}
+        if len(sources) > 1:      # several processes of the entry are fine: the agent averages them
+            out.append((WARN, "app_qos: from several components or nodes "
+                        f"({', '.join(sorted(f'{c}@{n}' for c, n in sources))}); expected the entry only"))
         labels = qos[0]["metric"]
         missing = [k for k in ("domain", "continuum_node") if not labels.get(k)]
         if missing:

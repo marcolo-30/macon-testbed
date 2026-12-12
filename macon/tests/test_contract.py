@@ -37,6 +37,15 @@ class Contract(unittest.TestCase):
         self.assertNotIn(contract.FAIL, self.statuses(GOOD))
         self.assertNotIn(contract.WARN, self.statuses(GOOD))
 
+    def test_several_processes_of_the_entry_are_fine(self):
+        two = [s(0.9, app="ub1", domain="d1", continuum_node="edge-1", component="gateway", service_instance_id=i)
+               for i in ("p1", "p2")]
+        self.assertNotIn(contract.WARN, self.statuses(dict(GOOD, app_qos=two)))
+
+    def test_qos_from_two_components_warns(self):
+        two = [s(0.9, app="ub1", domain="d1", continuum_node="edge-1", component=c) for c in ("gateway", "logic")]
+        self.assertIn(contract.WARN, self.statuses(dict(GOOD, app_qos=two)))
+
     def test_missing_qos_fails(self):
         self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=[])))
 
