@@ -35,6 +35,8 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.9.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
+> **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
+
 **Everyday commands**
 
 | Goal | Command |
@@ -210,7 +212,7 @@ python3 -m macon report scenarios/e2e-ubench.yaml
 | ejabberd admin | http://localhost:5280/admin |
 | OTLP endpoint (for apps) | `localhost:4317` (gRPC), `localhost:4318` (HTTP) |
 
-Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. Wipe **everything**, volumes included: `make nuke`.
+Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. Wipe **everything**, volumes included: `make stack-nuke`.
 
 ## 3. What persists (and what doesn't)
 
