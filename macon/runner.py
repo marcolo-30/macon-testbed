@@ -37,16 +37,16 @@ def run_id(scenario, arm, seed):
 
 def cluster_command(scenario):
     """(argv, extra env) of the make call that creates / updates the cluster."""
-    mv, uniform = topology.make_vars(scenario)
-    env = {} if uniform else {"TF_VAR_workers": topology.tf_env(scenario)["TF_VAR_workers"]}
-    return ["make", "cluster-up"] + [f"{k}={v}" for k, v in mv.items()], env
+    mv, _ = topology.make_vars(scenario)
+    return ["make", "cluster-up"] + [f"{k}={v}" for k, v in mv.items()], topology.extra_env(scenario)
 
 
 def _run_make(argv, extra_env, log):
     env = dict(os.environ)
-    env.pop("TF_VAR_workers", None)
+    for k in topology.EXTRA_TF_VARS:
+        env.pop(k, None)
     env.update(extra_env)
-    log("    $ " + " ".join(argv) + (" (with TF_VAR_workers from the scenario)" if extra_env else ""))
+    log("    $ " + " ".join(argv) + (f" (with {', '.join(sorted(extra_env))} from the scenario)" if extra_env else ""))
     subprocess.run(argv, cwd=REPO, env=env, check=True)
 
 
@@ -61,6 +61,8 @@ def cluster_step(scenario, kube, yes=False, log=print):
         diffs = topology.live_diff(scenario, kube.live_nodes())
         if not diffs:
             log("    the live cluster matches the scenario: no change")
+            if topology.overrides(scenario)[1]:
+                log("    (link profiles are not visible in the node labels: `macon plan` shows if netem would change)")
             return False
         log("    the live cluster differs from the scenario:")
         for d in diffs:
@@ -69,7 +71,7 @@ def cluster_step(scenario, kube, yes=False, log=print):
     else:
         what = "create the cluster (about 8-10 min)"
     log(f"    would {what} with:")
-    log("    $ " + " ".join(argv) + (" (plus TF_VAR_workers, see `macon tfvars`)" if env else ""))
+    log("    $ " + " ".join(argv) + (f" (plus {', '.join(sorted(env))}, see `macon tfvars`)" if env else ""))
     if not yes:
         raise RuntimeError("cluster change needed: re-run with --yes to apply it (or `macon plan` to preview)")
     if kube.dry_run:

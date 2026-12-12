@@ -52,7 +52,10 @@ class Naming(unittest.TestCase):
         self.assertEqual(a["namespace"], "app-a1")
         self.assertEqual(a["load"], {"profile": "ramp", "seed": 1, "scale": 1.0})
         self.assertEqual(s["agents"], {"policy": "passive", "params": {}, "cloud_agent": True})
-        self.assertEqual(s["topology"], {"ram_budget_mb": 13000})
+        self.assertEqual(s["topology"], {"ram_budget_mb": 13000, "tier_profiles": topology.tier_profiles(),
+                                         "link_profiles": topology.link_profiles()})
+        self.assertEqual({k: s["nodes"][0][k] for k in ("profile", "cpus", "memory_mb")},
+                         {"profile": "rpi", "cpus": 1, "memory_mb": 1024})
 
 
 class Domains(unittest.TestCase):
