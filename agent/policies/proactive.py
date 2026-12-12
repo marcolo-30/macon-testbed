@@ -22,7 +22,7 @@ from predict_tree import load_model
 
 
 class CustomPolicy(Policy):
-    DEFAULTS = {"qos_min": 0.8, "sustain": 1, "min_dwell_s": 60.0, "margin": 0.05, "local_min_fit": 0.8, "fit_margin": 1.3,
+    DEFAULTS = {"qos_min": 0.8, "sustain": 1, "min_dwell_s": 60.0, "margin": 0.05, "local_min_fit": 0.8, "fit_margin": 1.3, "revisit_s": 300.0,
                 "model": None, "p_min": 0.7, "rearm_p": 0.3,
                 "return": "cost",                       # "cost" | "rule" | "never" (as reactive.py)
                 "w_res": 0.05, "horizon_s": 30.0, "return_qos": 0.95, "return_sustain": 6}
@@ -145,7 +145,8 @@ class CustomPolicy(Policy):
         node, scores = lib.best_node(a, comp, qos=qos, need=need,
                                      qos_min=float(self.param("qos_min")), margin=float(self.param("margin")),
                                      local_min_fit=float(self.param("local_min_fit")),
-                                     fit_margin=float(self.param("fit_margin")))
+                                     fit_margin=float(self.param("fit_margin")),
+                                     revisit_s=float(self.param("revisit_s")))
         self.why = f"{self.why}; scores {scores}"
         print(f"[Plan] {comp}: {scores} -> {node}")
         return node

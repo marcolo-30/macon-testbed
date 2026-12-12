@@ -146,7 +146,7 @@ def score(agent, comp, node, free_cores, weights=WEIGHTS, fit_margin=1.3, need=N
 
 
 def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8,
-              weights=WEIGHTS, cfp_backoff=(30.0, 2.0, 300.0), fit_margin=1.3, need=None):
+              weights=WEIGHTS, cfp_backoff=(30.0, 2.0, 300.0), fit_margin=1.3, need=None, revisit_s=0.0):
     """Where to move comp: (node | REMOTE | None, scores).
 
     Candidates are the nodes of my domain allowed for the component (tiers) whose
@@ -158,6 +158,8 @@ def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8
     The best candidate must beat staying by `margin`. Otherwise REMOTE (the agent
     asks the other agents with Contract Net), unless no other agent can help or the
     last requests failed recently (backoff), then None (stay).
+    A node the component left less than revisit_s ago is not a candidate, unless
+    it is its home (no ping-pong between two nodes).
     """
     spec = agent.components[comp]
     here = agent.placement.get(comp)
@@ -172,6 +174,10 @@ def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8
     scores = {here: stay}
     for node in domain(agent):
         if node == here or (tiers and tier(agent, node) not in tiers):
+            continue
+        left = (getattr(agent, "left", None) or {}).get(comp, {}).get(node)
+        if revisit_s and left is not None and node != (agent.home or {}).get(comp) \
+                and time.monotonic() - left < revisit_s:
             continue
         f = free(agent, node)
         if f / need < local_min_fit:

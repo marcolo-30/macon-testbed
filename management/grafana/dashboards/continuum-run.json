@@ -444,7 +444,7 @@
             "uid": "${ds}"
           },
           "instant": true,
-          "expr": "max_over_time((histogram_quantile(0.95, sum by (le) (rate(ubench_e2e_duration_seconds_bucket{app=~\"$app\"}[30s]))))[$__range:5s])"
+          "expr": "max_over_time((histogram_quantile(0.95, sum by (le, app) (rate({__name__=~\"ubench_e2e_duration_seconds_bucket|app_e2e_duration_seconds_bucket\", app=~\"$app\"}[30s]))))[$__range:5s])"
         }
       ]
     },
@@ -555,7 +555,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(ubench_e2e_duration_seconds_bucket{app=~\"$app\"}[30s])))",
+          "expr": "histogram_quantile(0.95, sum by (le, app) (rate({__name__=~\"ubench_e2e_duration_seconds_bucket|app_e2e_duration_seconds_bucket\", app=~\"$app\"}[30s])))",
           "legendFormat": "{{app}} p95"
         }
       ]
@@ -836,7 +836,7 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (app) (rate(ubench_e2e_duration_seconds_count{app=~\"$app\", status=\"ok\"}[30s]))",
+          "expr": "sum by (app) (rate({__name__=~\"ubench_e2e_duration_seconds_count|app_e2e_duration_seconds_count\", app=~\"$app\", status=\"ok\"}[30s]))",
           "legendFormat": "{{app}} answered ok"
         }
       ]
@@ -915,8 +915,8 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "sum by (status) (rate(ubench_e2e_duration_seconds_count{app=~\"$app\"}[30s]))",
-          "legendFormat": "{{status}}"
+          "expr": "sum by (app, status) (rate({__name__=~\"ubench_e2e_duration_seconds_count|app_e2e_duration_seconds_count\", app=~\"$app\"}[30s]))",
+          "legendFormat": "{{app}} {{status}}"
         }
       ]
     },

@@ -416,6 +416,7 @@ class MonitorBehaviour(PeriodicBehaviour):
                     if where != app.last_seen.get(c):
                         if app.last_seen.get(c) is not None:
                             app.arrived[c] = now                # moved since the last cycle
+                            app.left.setdefault(c, {})[app.last_seen[c]] = now
                         app.last_seen[c] = where
                 app.current_node = (app.placement.get(app.primary, "unknown") if app.components
                                     else agent.agent_node or "none")
@@ -540,6 +541,12 @@ class ExecuteBehaviour(OneShotBehaviour):
         # ready_s: new pod Ready on the target; seconds: old pod gone too
         if ok:
             app.placement[component] = target
+            # the dwell time counts from Ready on the target (the rollout can outlast
+            # min_dwell_s), so the QoS window has renewed before the app is judged again
+            now = time.monotonic()
+            app.arrived[component] = now
+            app.left.setdefault(component, {})[origin] = now
+            app.last_seen[component] = target
             if component == app.primary:
                 app.current_node = target
             log_event("migration_done", component=component, origin=origin, target=target,
@@ -668,6 +675,7 @@ class App(AppLogic):
         self.primary = moving[0] if moving else next(iter(components), None)
         self.placement = {}
         self.home, self.last_seen, self.arrived, self.last_cfp = {}, {}, {}, {}
+        self.left = {}      # {component: {node: monotonic time it left that node}}
         self.target_component = self.primary
         self.knowledge = {}
         self.active_metrics = {}
