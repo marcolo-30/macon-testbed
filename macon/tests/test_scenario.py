@@ -127,6 +127,16 @@ class Validation(unittest.TestCase):
         with self.assertRaisesRegex(ScenarioError, "duplicate app name"):
             sc(apps=[a, dict(a)])
 
+    def test_agents_per_app(self):
+        s = sc(agents={"per_app": {"a1": {"priority": 1, "params": {"qos_min": 0.9}}}})
+        self.assertEqual(s["agents"]["per_app"], {"a1": {"priority": 1, "params": {"qos_min": 0.9}}})
+        with self.assertRaisesRegex(ScenarioError, "agents.per_app.zz: unknown app"):
+            sc(agents={"per_app": {"zz": {"priority": 1}}})
+        with self.assertRaisesRegex(ScenarioError, "agents.per_app.a1.priority"):
+            sc(agents={"per_app": {"a1": {"priority": "high"}}})
+        with self.assertRaisesRegex(ScenarioError, "unknown key"):
+            sc(agents={"per_app": {"a1": {"weight": 2}}})
+
     def test_app_type(self):
         with self.assertRaisesRegex(ScenarioError, "ubench, qos-app"):
             sc(apps=[{"name": "a1", "type": "web", "domain": "d1", "qos": {"kind": "simple", "slo_ms": 1}}])

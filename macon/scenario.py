@@ -225,7 +225,7 @@ def _apps(raw, domains, repo):
 
 def _agents(raw, repo):
     raw = {} if raw is None else raw
-    _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env"))
+    _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env", "per_app"))
     policy = raw.get("policy", "passive")
     if policy != "passive" and not (isinstance(policy, str) and (repo / "agent" / "policies" / f"{policy}.py").is_file()):
         _fail(f"agents.policy: 'passive' or a file in agent/policies/ (agent/policies/{policy}.py not found)")
@@ -243,6 +243,18 @@ def _agents(raw, repo):
         out["arm_params"] = arm_params
     if raw.get("env"):
         out["env"] = raw["env"]
+    per_app = raw.get("per_app") or {}
+    if not isinstance(per_app, dict):
+        _fail("agents.per_app: expected {app: {priority, params}}")
+    for app, spec in per_app.items():
+        where = f"agents.per_app.{app}"
+        _keys(spec, where, ("priority", "params"))
+        if spec.get("priority") is not None:
+            _int(spec["priority"], f"{where}.priority", 0)
+        if not isinstance(spec.get("params") or {}, dict):
+            _fail(f"{where}.params: expected a mapping")
+    if per_app:
+        out["per_app"] = {app: dict(spec) for app, spec in per_app.items()}
     return out
 
 
@@ -267,6 +279,9 @@ def resolve(raw, path, repo=topology.REPO):
     domains = _domains(raw.get("domains"), [f for f, _ in fogs], nodes)
     apps = _apps(raw.get("apps"), domains, repo)
     agents = _agents(raw.get("agents"), repo)
+    for app in agents.get("per_app", {}):
+        if app not in {a["name"] for a in apps}:
+            _fail(f"agents.per_app.{app}: unknown app (apps: {', '.join(a['name'] for a in apps) or 'none'})")
 
     arms = raw.get("arms", ["reactive"])
     if not isinstance(arms, list) or not arms:
