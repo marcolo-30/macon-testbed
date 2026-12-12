@@ -270,7 +270,7 @@ class ContractNet:
         peers, offer = split(env("PEERS")), split(env("OFFER_NODES"))
         if not peers and not offer:
             return None
-        capacity = json.loads(env("CNP_CAPACITY_CORES") or "null")
+        capacity = {**DEFAULT_CAPACITY, **json.loads(env("CNP_CAPACITY_CORES") or "{}")}
         return cls(agent, log, peers=peers, offer_nodes=offer,
                    ttl_s=float(env("CNP_TTL_S", "20")),
                    accept_ttl_s=float(env("CNP_ACCEPT_TTL_S", "240")),

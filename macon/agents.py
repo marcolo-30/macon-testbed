@@ -94,6 +94,18 @@ def _domain_nodes(scenario, domain):
     return [n["name"] for n in scenario.get("nodes", []) if n.get("domain") == domain]
 
 
+DEFAULT_CAPACITY = {"rpi": 1.0, "gateway": 2.0, "vm": 4.0}   # agent/policy_lib.py and agent/cnp.py
+
+
+def capacity_env(scenario):
+    """CNP_CAPACITY_CORES when the scenario's profiles differ from the agents' built-in table."""
+    from macon import topology
+    table = {p: float(c) for p, c in topology.capacity_cores(scenario).items()}
+    if all(DEFAULT_CAPACITY.get(p) == c for p, c in table.items()):
+        return {}
+    return {"CNP_CAPACITY_CORES": json.dumps(table, sort_keys=True, separators=(",", ":"))}
+
+
 def plan(scenario):
     """The agents of a scenario, whatever the arm: [{name, user, kind, node, offer, app, apps}].
     A domain agent manages all the apps of its domain (apps, in scenario order;
@@ -344,6 +356,7 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
             "PEERS": ",".join(j for n, j in jids.items() if n != a["name"]),
             "OFFER_NODES": ",".join(a["offer"]),
             "HOME": "/tmp",
+            **capacity_env(scenario),
             **extra_env,
         }
         annotations = {"macon/run-id": run_id, "macon/secret": secret_hash,

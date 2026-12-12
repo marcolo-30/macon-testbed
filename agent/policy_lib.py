@@ -24,6 +24,8 @@ agent's own (node_cpu_cores, link_rtt_ms). Names used here:
   demand_cores   {component: cores} or scalar: offered load (arrivals x CPU s per request)
   own_cpu_cores  {component: cores} or scalar: CPU the component's pod uses now
 """
+import json
+import os
 import time
 
 import cnp
@@ -31,6 +33,8 @@ import placement_cost
 
 REMOTE = cnp.REMOTE
 CAPACITY = {"rpi": 1.0, "gateway": 2.0, "vm": 4.0}     # cores per node profile (testbed defaults)
+# A scenario with other profiles passes its {profile: cores} table (macon/agents.py), the same one Contract Net reads
+CAPACITY.update(json.loads(os.environ.get("CNP_CAPACITY_CORES") or "{}"))
 TIER_PRICE = {"edge": 1.0, "fog": 2.0, "cloud": 4.0}
 WEIGHTS = {"w_rtt": 0.2, "w_cost": 0.25, "tier_cost": TIER_PRICE}
 
