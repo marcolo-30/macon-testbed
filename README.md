@@ -31,7 +31,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
-| `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Planned |
+| `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | In progress |
 | `v0.9.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
@@ -63,7 +63,7 @@ Each layer also has its own commands, so one layer can be recreated without touc
 | `agent/` | The MACON agent: MAPE loop, Contract Net, policies ([`agent/README.md`](agent/README.md)) |
 | `macon/` | The `macon` CLI: scenarios, app and agent plug-ins, runner, report |
 | `scenarios/` | Scenario files ([`docs/scenario.md`](docs/scenario.md)) |
-| `apps/` | Applications under test: `ubench` (general, [`apps/ubench/README.md`](apps/ubench/README.md)), `qos-app` (v0.3), `onco-pipeline` (v0.5) |
+| `apps/` | Applications under test: `ubench` (general, [`apps/ubench/README.md`](apps/ubench/README.md)), `qos-app` (v0.3), `onco-pipeline` (v0.5); the QoS contract and SDK for your own app ([`apps/sdk/README.md`](apps/sdk/README.md)) and an example (`apps/examples/hello`) |
 | `loadgen/` | k6 script and load profiles |
 | `ml/` | Breach predictor of the proactive policy ([`ml/README.md`](ml/README.md)) |
 | `infra/` | Terraform of the plane under test (k3d, limits, netem, OTel agents) |
@@ -133,12 +133,12 @@ Nodes are identified by labels, not by container names.
 
 - The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
 - All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
-- All nodes of a tier share one profile, and the same-tier link values are assumptions; node and link profiles are set in `infra/variables.tf`, not in the scenario (planned for v0.8.0).
+- The link values are design assumptions. Node and link profiles default to `infra/variables.tf`; a scenario can override them per tier, per relation and per node (`scenarios/hetero.yaml`).
 - Application QoS is measured at the entry service and does not include the client's network.
 - The latency probe measures TCP connect time: the median is the link latency; lost packets only show up in the tail (p99) and in the failure counter.
 - The netem rules live in the node containers' network namespaces and are lost when Docker or the host restarts: re-apply them with `make netem-reapply`.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
-- A migration recreates the pod (no live migration); an agent manages one application and moves one component at a time.
+- A migration recreates the pod (no live migration); an agent manages every app of its domain and moves one component at a time across them (lowest `agents.per_app` priority, then worst QoS, first).
 - One load generator (k6 on the control plane).
 
 ## 1. Prerequisites
@@ -359,6 +359,13 @@ make mas-stop
 Grafana dashboard `Continuum / MAS (multi-agent)`: a table of migrations (what moved, from where to where, and why), a table of the messages between agents (who said what to whom), message and negotiation counts, QoS per hospital, node CPU and placement. The agents' events (`results/*/events.jsonl`) reach it through Grafana Alloy and Loki, with a plain-language sentence for each one (`agent/narrate.py`).
 
 In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml`. Both are solved in v0.7.0 (agents as pods, generated from a scenario).
+
+### Bring your own application (v0.8.0, in progress)
+
+- **`type: container`**: declare your app's components in a spec (images pinned by digest, or a local `build`; port, migrable components, the endpoint the load hits). The app exports the QoS contract (`app_qos` and a few metrics, [`apps/sdk/README.md`](apps/sdk/README.md); Python SDK in `apps/sdk/python`). Example: `apps/examples/hello`, `scenarios/byoa-hello.yaml`.
+- **Node and link profiles in the scenario**: `topology.tier_profiles`, `topology.link_profiles` and per-node `cpus` / `memory_mb` / `profile` (`topology.nodes`, or on `fogs.<fog>`), merged over the `infra/variables.tf` defaults (`scenarios/hetero.yaml`). A changed CPU quota needs its own profile name; the agents receive the `{profile: cores}` table. `python3 -m macon verify scenarios/<x>.yaml` checks the cluster against the scenario's limits and design RTTs.
+- **Guide and check**: [`docs/bring-your-own-app.md`](docs/bring-your-own-app.md), templates in `scenarios/templates/`; `python3 -m macon validate scenarios/<x>.yaml --live` checks in Prometheus that the deployed apps export the contract.
+- **Several apps per agent**: the domain agent manages every app of its domain (`agents.per_app.<app>: {priority, params}`), one migration at a time across them; capacity and Contract Net offers are counted across its apps. Single-app runs behave as in v0.7.
 
 ## 5. Troubleshooting
 

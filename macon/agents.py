@@ -9,8 +9,11 @@ Each agent gets:
 - a ConfigMap agent-<x>-conf with app.conf, metrics.conf and policy.conf
   (app.conf / metrics.conf of a domain come from the app plug-in
   macon/apps/<type>.py: agent_conf(app, scenario), metrics_conf(app, scenario));
+  a domain with several apps gets, instead of app.conf / metrics.conf, one
+  app-<app>.conf and metrics-<app>.conf per app and an index apps.conf (with
+  each app's namespace, and priority / params from agents.per_app);
 - its own ServiceAccount: a ClusterRole to get/list nodes and pods, and in the
-  namespace of the app it manages a Role to get/list/watch Deployments and
+  namespace of every app it manages a Role to get/list/watch Deployments and
   patch only the migrable ones (the actuator patches their nodeSelector);
 - XMPP account agent_<x> (dashes -> underscores) with a random password per
   render, kept only in the Secret macon-agents-xmpp and in ejabberd (never printed);
@@ -21,8 +24,7 @@ Each agent gets:
 Events go to stdout as "MACON_EVENT <json>" lines; collect() turns the pod logs
 into <outdir>/agent-<x>/events.jsonl and agent.log.
 
-Limitation: an agent manages one application. A domain with several apps gets
-an agent for the first one (a warning names the others).
+An agent manages every app of its domain (agent/README.md, "Several apps").
 
 Documents are rendered as JSON (valid YAML). render() registers (or re-keys)
 the XMPP accounts it renders through `docker exec <ejabberd> ejabberdctl`,
@@ -47,7 +49,6 @@ import secrets
 import subprocess
 import time
 import sys
-import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -93,22 +94,33 @@ def _domain_nodes(scenario, domain):
     return [n["name"] for n in scenario.get("nodes", []) if n.get("domain") == domain]
 
 
+DEFAULT_CAPACITY = {"rpi": 1.0, "gateway": 2.0, "vm": 4.0}   # agent/policy_lib.py and agent/cnp.py
+
+
+def capacity_env(scenario):
+    """CNP_CAPACITY_CORES when the scenario's profiles differ from the agents' built-in table."""
+    from macon import topology
+    table = {p: float(c) for p, c in topology.capacity_cores(scenario).items()}
+    if all(DEFAULT_CAPACITY.get(p) == c for p, c in table.items()):
+        return {}
+    return {"CNP_CAPACITY_CORES": json.dumps(table, sort_keys=True, separators=(",", ":"))}
+
+
 def plan(scenario):
-    """The agents of a scenario, whatever the arm: [{name, user, kind, node, offer, app}]."""
+    """The agents of a scenario, whatever the arm: [{name, user, kind, node, offer, app, apps}].
+    A domain agent manages all the apps of its domain (apps, in scenario order;
+    app = the first one or None)."""
     agents = []
     for domain in scenario["domains"]:
         apps = [a for a in scenario.get("apps", []) if a["domain"] == domain]
-        if len(apps) > 1:
-            warnings.warn(f"domain {domain}: one agent manages one app; agent-{domain} manages "
-                          f"{apps[0]['name']} only (not: {', '.join(a['name'] for a in apps[1:])})")
         agents.append({"name": f"agent-{domain}", "user": xmpp_user(domain), "kind": "domain",
                        "domain": domain, "node": scenario["domains"][domain]["fogs"][0],
                        "offer": _domain_nodes(scenario, domain),
-                       "app": apps[0] if apps else None})
+                       "app": apps[0] if apps else None, "apps": apps})
     if scenario.get("agents", {}).get("cloud_agent", True):
         for cloud in scenario.get("clouds", []):
             agents.append({"name": f"agent-{cloud}", "user": xmpp_user(cloud), "kind": "cloud",
-                           "domain": None, "node": cloud, "offer": [cloud], "app": None})
+                           "domain": None, "node": cloud, "offer": [cloud], "app": None, "apps": []})
     return agents
 
 
@@ -131,14 +143,62 @@ def _as_dict(value, what):
     return value
 
 
+def _app_files(app, scenario):
+    """(app conf, metrics conf) of one app, from its plug-in (node CPU / link RTT added)."""
+    mod = _app_module(app["type"])
+    app_conf = _as_dict(mod.agent_conf(app, scenario), f"{mod.__name__}.agent_conf")
+    metrics = {**BASE_METRICS,
+               **_as_dict(mod.metrics_conf(app, scenario), f"{mod.__name__}.metrics_conf")}
+    return app_conf, metrics
+
+
+def per_app(scenario, app_name):
+    """agents.per_app.<app>: {priority?, params?} (several apps in one agent)."""
+    return ((scenario.get("agents", {}).get("per_app") or {}).get(app_name) or {})
+
+
+def _ship_model(params, files, key="model"):
+    """A relative params.model is read from the repo into the ConfigMap (files) and
+    params.model points to it under /config. Returns the new params."""
+    model = params.get("model")
+    if model and not os.path.isabs(model):
+        path = os.path.join(REPO, model)
+        if not os.path.isfile(path):
+            raise RuntimeError(f"policy model {model} not found (train it first: make ml-train)")
+        key = key + os.path.splitext(model)[1]                   # model.pkl / model.json
+        with open(path, "rb") as f:
+            files[key] = f.read()
+        params = {**params, "model": f"/config/{key}"}            # the ConfigMap is mounted at /config
+    return params
+
+
 def agent_confs(agent, scenario, policy, params=None):
-    """{"app.conf", "metrics.conf", "policy.conf"} (JSON text) of one agent."""
-    app = agent["app"]
-    if app is not None:
-        mod = _app_module(app["type"])
-        app_conf = _as_dict(mod.agent_conf(app, scenario), f"{mod.__name__}.agent_conf")
-        metrics = {**BASE_METRICS,
-                   **_as_dict(mod.metrics_conf(app, scenario), f"{mod.__name__}.metrics_conf")}
+    """{"app.conf", "metrics.conf", "policy.conf"} (JSON text) of one agent; with
+    several apps {"apps.conf", "app-<app>.conf", "metrics-<app>.conf", ..., "policy.conf"}."""
+    apps = agent.get("apps")
+    if apps is None:
+        apps = [agent["app"]] if agent.get("app") else []
+    app = apps[0] if apps else None
+    dump = lambda d: json.dumps(d, indent=1, sort_keys=False) + "\n"
+    files = {}
+    passive = agent["kind"] == "cloud" or policy == "passive"
+    if len(apps) > 1:
+        index, out = [], {}
+        for a in apps:
+            app_conf, metrics = _app_files(a, scenario)
+            entry = {"name": a["name"], "app_conf": f"app-{a['name']}.conf",
+                     "metrics_conf": f"metrics-{a['name']}.conf", "namespace": a["namespace"]}
+            extra = per_app(scenario, a["name"])
+            if extra.get("priority") is not None:
+                entry["priority"] = extra["priority"]
+            if extra.get("params") and not passive:
+                entry["params"] = _ship_model(dict(extra["params"]), files, f"model-{a['name']}")
+            index.append(entry)
+            out[entry["app_conf"]] = dump(app_conf)
+            out[entry["metrics_conf"]] = dump(metrics)
+        out = {"apps.conf": dump({"apps": index}), **out}
+    elif app is not None:
+        app_conf, metrics = _app_files(app, scenario)
     else:
         # Monitor-only: no components; CPU and RTT of the nodes it offers.
         app_conf = {"name": agent["name"], "components": {}}
@@ -150,23 +210,17 @@ def agent_confs(agent, scenario, policy, params=None):
                             "query": "histogram_quantile(0.5, sum by (le, continuum_node, peer_node) "
                                      f'(rate(netprobe_rtt_seconds_bucket{{continuum_node=~"{sel}"}}[1m]))) * 1000'},
         }
-    files = {}
-    if agent["kind"] == "cloud" or policy == "passive":
+    if passive:
         policy_conf = {"policy": "", "params": {}}
     else:
         params = dict(params if params is not None else (scenario.get("agents", {}).get("params") or {}))
-        model = params.get("model")
-        if model and not os.path.isabs(model):
-            path = os.path.join(REPO, model)
-            if not os.path.isfile(path):
-                raise RuntimeError(f"policy model {model} not found (train it first: make ml-train)")
-            key = "model" + os.path.splitext(model)[1]          # model.pkl / model.json
-            with open(path, "rb") as f:
-                files[key] = f.read()
-            params["model"] = f"/config/{key}"                     # the ConfigMap is mounted at /config
-        policy_conf = {"policy": policy, "params": params}
-    dump = lambda d: json.dumps(d, indent=1, sort_keys=False) + "\n"
-    out = {"app.conf": dump(app_conf), "metrics.conf": dump(metrics), "policy.conf": dump(policy_conf)}
+        if len(apps) == 1:                    # one app: its per_app params go into policy.conf
+            params.update(per_app(scenario, app["name"]).get("params") or {})
+        policy_conf = {"policy": policy, "params": _ship_model(params, files)}
+    if len(apps) > 1:
+        out["policy.conf"] = dump(policy_conf)
+    else:
+        out = {"app.conf": dump(app_conf), "metrics.conf": dump(metrics), "policy.conf": dump(policy_conf)}
     if files:
         out["_binary"] = files
     return out
@@ -257,9 +311,18 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
         sel = {"macon/agent": a["name"]}
         docs.append({"apiVersion": "v1", "kind": "ServiceAccount",
                      "metadata": _meta(a["name"], scenario, NAMESPACE, sel)})
-        if app:
-            comps = json.loads(confs["app.conf"]).get("components", {})
-            migrable = sorted({c.get("deployment", n) for n, c in comps.items() if c.get("migrable")})
+        # {namespace: components} of the apps it manages (one Role per namespace)
+        managed = {}
+        if "apps.conf" in confs:
+            for entry in json.loads(confs["apps.conf"])["apps"]:
+                comps = json.loads(confs[entry["app_conf"]]).get("components", {})
+                managed.setdefault(entry["namespace"], {}).update(
+                    {f"{entry['name']}/{n}": c for n, c in comps.items()})
+        elif app:
+            managed[app_ns] = json.loads(confs["app.conf"]).get("components", {})
+        for ns, comps in managed.items():
+            migrable = sorted({c.get("deployment", n.split("/")[-1]) for n, c in comps.items()
+                               if c.get("migrable")})
             rules = [{"apiGroups": ["apps"], "resources": ["deployments"],
                       "verbs": ["get", "list", "watch"]}]
             if migrable:
@@ -267,9 +330,9 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
                               "resourceNames": migrable, "verbs": ["patch"]})
             docs += [
                 {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                 "metadata": _meta(f"macon-{a['name']}", scenario, app_ns, sel), "rules": rules},
+                 "metadata": _meta(f"macon-{a['name']}", scenario, ns, sel), "rules": rules},
                 {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                 "metadata": _meta(f"macon-{a['name']}", scenario, app_ns, sel),
+                 "metadata": _meta(f"macon-{a['name']}", scenario, ns, sel),
                  "subjects": [{"kind": "ServiceAccount", "name": a["name"], "namespace": NAMESPACE}],
                  "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
                              "name": f"macon-{a['name']}"}},
@@ -289,9 +352,11 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
             "AGENT_CONFIG_DIR": "/config", "APP_CONF": "app.conf",
             "METRICS_CONF": "metrics.conf", "POLICY_CONF": "policy.conf",
             "APP_NAMESPACE": app_ns, "AGENT_NODE": a["node"],
+            **({"APPS_CONF": "apps.conf"} if "apps.conf" in confs else {}),
             "PEERS": ",".join(j for n, j in jids.items() if n != a["name"]),
             "OFFER_NODES": ",".join(a["offer"]),
             "HOME": "/tmp",
+            **capacity_env(scenario),
             **extra_env,
         }
         annotations = {"macon/run-id": run_id, "macon/secret": secret_hash,

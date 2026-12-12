@@ -25,14 +25,21 @@ topology:
     fog-2: {edges: 1}
   clouds: 1                        # 0 or more cloud nodes (cloud-1, cloud-2, ...)
   ram_budget_mb: 13000             # optional (default 13000)
+  # Optional design values (section "Node and link profiles"); omitted = infra/variables.tf defaults
+  tier_profiles:                   # partial per tier: edge | fog | cloud
+    cloud: {memory_mb: 3072}       # keys: profile, cpus, memory_mb
+  link_profiles:                   # partial per relation (the link_profiles keys of infra/variables.tf)
+    cloud-edge: {rtt_ms: 80, rate_mbit: 10}   # keys: rtt_ms, jitter_ms, loss_pct, rate_mbit
+  nodes:                           # per-node values for any node (fogs may also carry them: fog-1: {edges: 2, cpus: 3})
+    edge-2: {cpus: 2, memory_mb: 1536, profile: rpi5}
 domains:                           # optional; default: one domain per fog (d1 = fog-1 and its edges, ...)
   d1: {fogs: [fog-1]}              # a domain = some fogs plus all their edges
   d2: {fogs: [fog-2]}
 apps:
   - name: app1                     # [a-z0-9-]+; namespace = app-<name>
-    type: ubench                   # ubench | qos-app (onco: branch `onco`)
+    type: ubench                   # ubench | qos-app | container (onco: branch `onco`)
     domain: d1                     # the domain whose agent manages this app
-    spec: apps/ubench/examples/chain-3.yaml   # type-specific (ubench: service graph)
+    spec: apps/ubench/examples/chain-3.yaml   # type-specific (ubench: service graph; container: components)
     qos:                           # see section 2
       kind: simple
       slo_ms: 300
@@ -44,6 +51,8 @@ agents:
   arm_params:                      # optional: params of one arm, merged over params
     proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
   env: {}                          # optional: extra environment of every agent pod
+  per_app:                         # optional, per app: priority (lower moves first when several
+    app1: {priority: 1, params: {qos_min: 0.9}}   # apps of one agent want a move) and params over `params`
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
 arms: [none, reactive]             # none = no agents; cloud = migrable components on cloud-1, no agents;
                                    # reactive = agents.policy; any other name = that policy (e.g. proactive)
@@ -55,8 +64,8 @@ order (fog-1's edges first): with the example, edge-1 and edge-2 hang from fog-1
 edge-3 from fog-2. Every node keeps the `continuum/*` labels.
 
 Validation (`macon topology` and every command): 2 to 16 workers, memory
-ceilings within `ram_budget_mb` (edge 1024, fog 2048, cloud 4096 MB), every fog in
-at most one domain (fogs not listed in any domain get their own domain), app
+ceilings within `ram_budget_mb` (each node's own `memory_mb`; defaults edge 1024,
+fog 2048, cloud 4096 MB), every fog in at most one domain (fogs not listed in any domain get their own domain), app
 domains exist, app names unique.
 
 Details fixed by the implementation (`macon/scenario.py`):
@@ -74,20 +83,46 @@ Details fixed by the implementation (`macon/scenario.py`):
   resolved scenario.
 - Invalid scenario: message on stderr, exit code 2.
 
+### Node and link profiles
+
+Every value is optional and merged over the defaults in `infra/variables.tf`
+(`tier_profiles`, `link_profiles`); a node's own values win over its tier's.
+Heterogeneity inside a tier is the point: `scenarios/hetero.yaml` has a bigger
+fog-1, a faster edge-2, a smaller cloud VM, shorter edge-fog links and a slow
+edge-cloud WAN.
+
+| Where | Keys | Rules |
+|---|---|---|
+| `topology.tier_profiles.<edge\|fog\|cloud>` | `profile`, `cpus`, `memory_mb` | `cpus` > 0 (Docker `--cpus`, fractions allowed); `memory_mb` integer >= 64; `profile` [a-z0-9-]+ (node label `continuum/profile`) |
+| `topology.link_profiles.<relation>` | `rtt_ms`, `jitter_ms`, `loss_pct`, `rate_mbit` | relation one of edge-fog-same, edge-fog-other, edge-edge-same, edge-edge-other, fog-fog, cloud-fog, cloud-edge, cloud-cloud; numbers >= 0, `loss_pct` <= 100, `rate_mbit` 0 = no limit |
+| `topology.fogs.<fog>` | `edges` plus `profile`, `cpus`, `memory_mb` | same rules as a tier |
+| `topology.nodes.<node>` | `profile`, `cpus`, `memory_mb` | the node must exist (edge-N, fog-N, cloud-N of this topology); a field set in both `fogs.<fog>` and `nodes.<fog>` is an error |
+
+A profile name means one CPU quota: two nodes with the same `profile` and
+different `cpus` are rejected (give the faster one its own name, e.g. `rpi5`),
+because the agents size a node by its profile label. `topology.capacity_cores(sc)`
+returns that `{profile: cpus}` table.
+
+Unknown keys and bad types fail like every other scenario error.
+
 ### Resolved scenario (what the plug-ins receive)
 
 `macon.scenario.load(path)` returns plain dicts:
 
 ```
 {"name": "example",
- "topology": {"ram_budget_mb": 13000},
- "nodes": [{"name": "edge-1", "tier": "edge", "parent": "fog-1", "domain": "d1"}, ...,   # edges first
-           {"name": "fog-1", "tier": "fog", "parent": None, "domain": "d1"}, ...,
-           {"name": "cloud-1", "tier": "cloud", "parent": None, "domain": None}],
+ "topology": {"ram_budget_mb": 13000,
+              "tier_profiles": {"edge": {"profile", "cpus", "memory_mb"}, "fog": {...}, "cloud": {...}},
+              "link_profiles": {"edge-fog-same": {"rtt_ms", "jitter_ms", "loss_pct", "rate_mbit"}, ...}},
+                                                  # effective values: every tier and relation filled
+ "nodes": [{"name": "edge-1", "tier": "edge", "parent": "fog-1", "domain": "d1",          # edges first
+            "profile": "rpi", "cpus": 1, "memory_mb": 1024}, ...,                        # effective per node
+           {"name": "fog-1", "tier": "fog", "parent": None, "domain": "d1", ...}, ...,
+           {"name": "cloud-1", "tier": "cloud", "parent": None, "domain": None, ...}],
  "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
  "clouds": ["cloud-1"],
  "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
- "agents": {"policy", "params", "cloud_agent", "arm_params"?, "env"?},
+ "agents": {"policy", "params", "cloud_agent", "arm_params"?, "env"?, "per_app"?},
  "arms": [...], "seeds": [...],
  "path": "<absolute path of the scenario file>"}
 ```
@@ -97,16 +132,36 @@ Details fixed by the implementation (`macon/scenario.py`):
 
 ### Cluster (Terraform inputs)
 
-The tier and link profiles are read from the defaults in `infra/variables.tf`.
-A uniform hierarchy (every fog with the same number >= 1 of edges) maps to the
-counts only (`FOG`, `EDGE_PER_FOG`, `CLOUD`, `RAM_BUDGET_MB`), exactly like a hand
-typed `make cluster-up`; any other topology adds the explicit `workers` list
-(`TF_VAR_workers`, same order and fields as the generated one; links are still
-generated from `link_profiles`). `macon tfvars` prints them; `macon plan` runs
-`terraform plan` with them. `macon up` compares the live node labels with the
-scenario and only calls `make cluster-up` when they differ, and only with `--yes`.
-Keep using the same scenario afterwards: a plain `make cluster-up` with other
-counts would change the cluster back.
+The default tier and link profiles are read from `infra/variables.tf`; the
+scenario's effective values (section "Node and link profiles") are what every
+command uses. A uniform hierarchy (every fog with the same number >= 1 of edges)
+with the default design values maps to the counts only (`FOG`, `EDGE_PER_FOG`,
+`CLOUD`, `RAM_BUDGET_MB`), exactly like a hand typed `make cluster-up`
+(`current-7` and `ub-4arms` do: `macon up` leaves the live cluster alone).
+Otherwise the counts get extra inputs:
+
+| Scenario has | Extra input |
+|---|---|
+| tier profiles that differ from the defaults | `TF_VAR_tier_profiles` (JSON, every tier filled) |
+| link profiles that differ from the defaults | `TF_VAR_link_profiles` (JSON, every relation filled) |
+| uneven fogs, or any node with its own values | `TF_VAR_workers` (explicit list, same order and fields as the generated one: `cpus` number, `memory` "<MB>m") |
+
+Values equal to the defaults count as no change. `macon tfvars` prints the
+inputs; `macon plan` runs `terraform plan` with them. `macon up` compares the
+live cluster with the scenario (node labels, including `continuum/profile`, and
+the container CPU / memory limits) and only calls `make cluster-up` when they
+differ, and only with `--yes`. Link profiles are not visible there: after
+changing only `link_profiles`, use `macon plan` to see whether netem would
+change, and `macon up --yes` to apply it. Keep
+using the same scenario afterwards: a plain `make cluster-up` would change the
+cluster back to the defaults.
+
+`macon verify <scenario>` runs `make verify` with the scenario's counts plus
+`DESIGN_LINKS_JSON` (design RTT per relation) and `DESIGN_NODES_JSON` (expected
+workers: tier, parent, cpus, memory_mb), so the node counts, parents, container
+limits and the measured link latency are checked against the scenario's own
+values (`--dry-run` prints them). Without those variables `make verify` keeps
+its built-in defaults (the `infra/variables.tf` values).
 
 ## 2. Application QoS contract
 
@@ -152,7 +207,7 @@ Each app type declares its components for the agent (`app.conf` format of
 - `macon/apps/<type>.py` (`qos-app` -> `qos_app.py`): `render(app, scenario) ->
   list[str]` (k8s YAML), `agent_conf(app, scenario) -> dict` (app.conf),
   `metrics_conf(app, scenario) -> dict`; optional `build()` (image build + `k3d image
-  import`), `load_job(app, scenario, seed, run_id) -> list[str]` (its `Job` objects
+  import`; `build_app(app, scenario)` instead when the images depend on the app), `load_job(app, scenario, seed, run_id) -> list[str]` (its `Job` objects
   are waited for), `reset(app, scenario, run_id)` (default: re-apply `render` and
   `rollout restart` its Deployments) and `collect(app, scenario, run_id, outdir)`.
 - `macon/agents.py`: `render(scenario, arm, run_id) -> list[str]`, optional
@@ -182,13 +237,20 @@ Each app type declares its components for the agent (`app.conf` format of
   `macon/apps/<type>.py` (`agent_conf`, `metrics_conf`; node CPU and link RTT
   queries are added unless the app defines them), policy.conf from `agents`
   (cloud agents and the arm `passive` are always passive).
+- A domain agent manages **every app of its domain**. With one app the ConfigMap
+  holds `app.conf`, `metrics.conf` and `policy.conf` (as in v0.7; `per_app` params
+  of that app go into policy.conf). With several it holds `apps.conf` (the index:
+  name, namespace, `priority` and `params` from `agents.per_app`),
+  `app-<app>.conf` and `metrics-<app>.conf` per app, and `policy.conf`; the pod
+  gets `APPS_CONF=apps.conf`. Every app has its own policy object (same policy,
+  its params over `agents.params`); the agent monitors all of them every cycle
+  and runs at most one migration at a time: lowest `priority` first, then the
+  worst QoS, then scenario order (`agent/README.md`, "Several apps").
 - Permissions: one ServiceAccount per agent (in-cluster auth); ClusterRole
-  get/list nodes and pods; in the managed app's namespace, get/list/watch
+  get/list nodes and pods; in the namespace of each managed app, get/list/watch
   Deployments and patch only the migrable ones.
 - Events: one `MACON_EVENT <json>` line per event on stdout; `collect` writes
   `results/<run>/agent-<x>/events.jsonl` and `agent.log` from the pod logs.
-- An agent manages one app: a domain with several apps gets an agent for the
-  first one (warning).
 - The agent does not assume the testbed: node label keys (`continuum/name`,
   `continuum/tier`, `continuum/parent`), the metric source and the actuator
   (patch the Deployment's nodeSelector) are configurable, with the testbed's
@@ -200,16 +262,37 @@ Each app type declares its components for the agent (`app.conf` format of
 |---|---|---|
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
+| `container` | Bring your own app: any images (pinned by digest, or a local `build`), one Deployment + Service per declared component; no Python plug-in. The components export the contract metrics (`apps/sdk/README.md`; Python SDK `apps/sdk/python`). Example `apps/examples/hello.yaml`, scenario `byoa-hello` | simple, graded or composite (computed by the app) |
 | `onco` | The v0.5 oncology pipeline (MQTT). Its scenario plug-in is on branch `onco` (application-specific work is kept there); `main` keeps the v0.5 compose setup (`apps/onco-pipeline/`) | composite (`onco_app_qos`, exposed as `app_qos`) |
+
+### `type: container`
+
+`spec` is a YAML file (relative to the repo) or an inline mapping:
+
+```yaml
+components:                          # one Deployment + Service per component, namespace app-<name>
+  front: {image: registry/front@sha256:..., port: 8080, entry: true, calls: [back], cpu_ms: 3}
+  back:  {build: apps/examples/back, migrable: true, tiers: [fog, cloud], tier: edge,
+          state_mib: 64, cpu_ms: 30, env: {K: v}, args: [...], resources: {...}, health: /health}
+load: {path: /work, method: GET}     # the entry endpoint k6 hits (body, content_type optional)
+```
+
+Exactly one `entry` (implicit with a single component); `calls` only gives the
+agent's peers; `cpu_ms` becomes the app conf's `cpu_s` (demand = arrivals x
+cpu_s). Pods get the OTLP endpoint of their node, the resource attributes `app`,
+`domain`, `component` and `MACON_*` / `QOS_SPEC` variables; the metrics conf has
+the same entries as `ubench`, so `reactive` and `proactive` work unchanged. Full
+format and the contract for non-Python apps: `apps/sdk/README.md`.
 
 ## 5. Usage
 
 ```bash
 pip install -r macon/requirements.txt          # PyYAML (already there if the agent deps are installed)
-python3 -m macon validate scenarios/uneven.yaml
+python3 -m macon validate scenarios/uneven.yaml [--live]   # --live: the QoS contract in Prometheus
 python3 -m macon topology scenarios/uneven.yaml
 python3 -m macon tfvars   scenarios/uneven.yaml   # TF_VAR_* (or --format json)
 python3 -m macon plan     scenarios/uneven.yaml   # terraform plan of infra/ (applies nothing)
+python3 -m macon verify   scenarios/uneven.yaml [--dry-run]   # make verify against the scenario's design values
 python3 -m macon up       scenarios/uneven.yaml [--yes] [--dry-run] [--no-build] [--arm reactive]
 python3 -m macon run      scenarios/uneven.yaml [--allow-dirty] [--post-s 60] [--settle-s 30] [--dry-run]
 python3 -m macon down     scenarios/uneven.yaml [--cluster --yes]
@@ -223,7 +306,9 @@ SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios:
 |---|---|
 | `example`, `uneven`, `edge-fog-only` (no cloud), `one-domain-two-fogs` | topology examples |
 | `current-7` | the default 7-worker cluster (`macon up` leaves it untouched) |
+| `hetero` | the same hierarchy with heterogeneous nodes and links (per-node cpus / memory / profile, tier and link overrides) |
 | `e2e-ubench` | first end-to-end check: µBench `chain-3`, arms `none` and `reactive` |
+| `byoa-hello` | bring your own app: `type: container` with the SDK example `apps/examples/hello`, arms `none` and `reactive` |
 | `ub-data` | runs without agents, seeds 1-10: training data of the proactive model |
 | `ub-4arms` | the v0.7 comparison: `none`, `cloud`, `reactive`, `proactive` x seeds 11-20 (`docs/results/ub-4arms/`) |
 | `dash-check*` | short checks of a policy or a dashboard (one seed) |

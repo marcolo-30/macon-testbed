@@ -1,7 +1,7 @@
 # MACON agent
 
-A SPADE agent that keeps an application at a good QoS by moving its components
-between the nodes of the edge-fog-cloud continuum. Since v0.7 the agents run as
+A SPADE agent that keeps one or several applications at a good QoS by moving
+their components between the nodes of the edge-fog-cloud continuum. Since v0.7 the agents run as
 pods, one per domain (a fog and its edges), plus a monitor-only agent per cloud
 node; agents negotiate nodes outside their domain with FIPA Contract Net over
 XMPP. The decision logic is a hot-swappable policy.
@@ -17,9 +17,9 @@ Every `MONITOR_PERIOD_S` seconds (default 5):
 
 | Stage | Behaviour | What it does |
 |---|---|---|
-| Monitor | `MonitorBehaviour` (periodic) | Reloads `policy.conf` and `metrics.conf` if they changed; refreshes the node inventory from the node labels (`continuum/*` by default) when needed; finds the node of every component (`placement`); runs the policy's metrics (plus the agent's own: node CPU, link RTT) against the metric source. |
-| Analyze | `AnalyzeBehaviour` (periodic) | Calls `policy.should_migrate()`. Skipped while a migration is in flight, and when the agent manages no component. |
-| Plan | `PlanBehaviour` (one shot) | The agent chooses the component (what); `policy.select_target_node()` chooses the node (where), or `lib.REMOTE` to ask the other agents (Contract Net). Unknown targets and the current node are rejected (`migration_skipped`). |
+| Monitor | `MonitorBehaviour` (periodic) | Reloads `policy.conf` and `metrics.conf` if they changed; refreshes the node inventory from the node labels (`continuum/*` by default) when needed; finds the node of every component (`placement`); runs the policy's metrics (plus the agent's own: node CPU, link RTT) against the metric source. Every managed app. |
+| Analyze | `AnalyzeBehaviour` (periodic) | Calls `policy.should_migrate()` of every app. Skipped while a migration is in flight, and for an app without components. |
+| Plan | `PlanBehaviour` (one shot) | The agent chooses the component (what); `policy.select_target_node()` chooses the node (where), or `lib.REMOTE` to ask the other agents (Contract Net). Unknown targets and the current node are rejected (`migration_skipped`). With several apps wanting a move, one at a time (see "Several apps"). |
 | Execute | `ExecuteBehaviour` (one shot) | The actuator moves the component (default: patch its Deployment's `nodeSelector` to `continuum/name: <target>` and wait until one pod is Ready on the target); then waits `COOLDOWN_S`. |
 | Knowledge | `agent.knowledge`, `.nodes`, `.placement` | Latest metric values, node inventory and where each component runs, read by the policy. |
 
@@ -41,7 +41,7 @@ old pod is gone too; it keeps draining its queue meanwhile).
 | `policies/<name>.py` | One policy per file, class `CustomPolicy(Policy)`; older ones in `policies/legacy/`. |
 | `app-*.conf`, `metrics*.conf`, `policy.conf.example` | Confs of the compose setups (v0.4-v0.6, see the end); scenarios generate their own. |
 | `requirements.txt`, `requirements-ml.txt`, `Dockerfile` | Exact pins; base image pinned by digest; image `macon-agent`. |
-| `tests/` | Unit tests (policies, prediction, cost, settings, Contract Net). |
+| `tests/` | Unit tests (policies, prediction, cost, settings, Contract Net, several apps). |
 
 ### app.conf
 
@@ -60,6 +60,8 @@ The application the agent manages: its components and which of them may move.
 `selector` defaults to `app=<deployment>`, `migrable` to false. An empty
 `components` (the cloud agent) makes a monitor-only agent. Without an app conf,
 the agent manages one component from `APP_DEPLOYMENT` / `APP_LABEL_SELECTOR`.
+With one app conf, `APP_NAMESPACE` is its namespace. For several apps, see
+"Several apps" below.
 
 ### policy.conf
 
@@ -83,6 +85,56 @@ Changing the file switches the policy without restarting the agent.
 `node_label`; `scalar` stores the first value; a failed or empty query stores
 `None`. A policy that defines `get_required_metrics()` adds its own queries;
 `macon` writes metrics.conf with the app's queries plus node CPU and link RTT.
+
+### Several apps: apps.conf
+
+An agent manages several applications (e.g. all the apps of its domain) when its
+config dir holds `apps.conf` (`APPS_CONF`); without it, the single-app files
+above are used exactly as before.
+
+```json
+{"apps": [
+  {"name": "shop", "app_conf": "app-shop.conf", "metrics_conf": "metrics-shop.conf",
+   "namespace": "app-shop"},
+  {"name": "blog", "app_conf": "app-blog.conf", "metrics_conf": "metrics-blog.conf",
+   "namespace": "app-blog", "priority": 1, "params": {"qos_min": 0.9}}]}
+```
+
+Only `app_conf` is required; `name` and `namespace` default to those of the app
+conf (then `APP_NAMESPACE`), `metrics_conf` to `metrics.conf`. Names must be
+unique; apps.conf is read at start (the app and metrics confs are still
+hot-reloaded). `macon` writes this layout for a domain with several apps.
+
+- **Per app**: components, namespace, placement, home, knowledge (its own queries,
+  placeholders filled with its name / namespace) and **its own policy object**:
+  the policy of `policy.conf`, with the app's `params` over policy.conf's. A
+  policy sees its app as `self.agent` (class `App`: everything else, such as
+  `nodes`, `cnp`, `migration_in_flight`, is the agent's), so policies work
+  unchanged.
+- **One migration at a time.** Every cycle each app's `should_migrate()` runs
+  (policies count checks). The apps that want a move are planned in this order:
+  lowest app `priority` (apps.conf; apps without one come after), then the worst
+  QoS (`app_qos`; unknown = 1.0), then apps.conf order. The first one with a
+  valid move is executed; the later ones get `migration_deferred` and are asked
+  again next cycle (after the cooldown). An app with no valid move
+  (`migration_skipped`) does not block the next one in the same cycle. A
+  proactive alarm consumed by a deferred app is not re-raised until it re-arms;
+  its QoS fallback still applies.
+- **Capacity across apps.** `policy_lib.free`, `stay_free` and `breach_if_moved`
+  count the components of the agent's other apps on a node
+  (`policy_lib.cores_on`: offered load of a migrable component, else its pod's
+  CPU) as `max(measured CPU, those cores + capacity hosted for other agents)`.
+  So right after one app moves onto a node, before its CPU shows in the measured
+  value, another app does not plan onto the same cores.
+- **Contract Net.** As participant, the free CPU offered to peers counts the
+  components of all my apps on the node (`agent.committed_cores`) and every app
+  must agree to offer it (`can_offer` of each, or its policy's own); no offers
+  while any app migrates. As initiator, CFPs, contracts and the CFP backoff use
+  `<app>/<component>` as component name (two apps may both have a `logic`), so
+  the hosts' events name the app. With one app both are as in v0.7 (bare
+  component names; offers count the measured CPU only).
+- Events of an app carry `app`; OTLP placement has the `app` label, and so do
+  `macon_migrations_total` and `macon_last_migration_seconds`.
 
 ## Writing a policy
 
@@ -117,7 +169,7 @@ class CustomPolicy(Policy):
   Contract Net when `select_target_node()` returns `lib.REMOTE`, decides which of
   its nodes it offers to other agents, and explains each move in the event log
   (a policy may set `self.why` to add its own reason).
-- **What a policy can read**: `self.agent.knowledge` (metric values), `.nodes`
+- **What a policy can read** (`self.agent` is its app's view, see "Several apps"): `self.agent.knowledge` (metric values), `.nodes`
   (`{name: {tier, parent, profile, ...}}`), `.placement` (`{component: node}`),
   `.home` (where each component started), `.arrived` (when it last moved),
   `.components` (the app conf), `.target_component`, and `self.param(name)`.
@@ -151,19 +203,20 @@ logs`; with `RESULTS_DIR` set (compose setups) also to
 
 | kind | When | Main fields |
 |---|---|---|
-| `agent_started` | start | components, primary, namespace, metric_source, actuator, label_keys, kube_auth |
+| `agent_started` | start | components, primary, namespace, apps (app, namespace, primary, priority, params), metric_source, actuator, label_keys, kube_auth |
 | `kubeconfig_loaded` | start and every kubeconfig change | server, nodes |
-| `policy_changed` / `metrics_changed` | `policy.conf` / metrics read | policy, params / metrics |
-| `migration_planned` | Plan accepted a target | component, origin, target, reason, via (`local` / `contract-net`), policy, params |
-| `migration_skipped` | Plan found no valid move | component, origin, target |
-| `migration_done` / `migration_failed` | after Execute | component, origin, target, ready_s, seconds |
-| `agent_stopped` | SIGTERM/SIGINT | node, migration_in_flight |
+| `policy_changed` / `metrics_changed` | `policy.conf` / metrics read (one per app) | policy, params, app / metrics, app |
+| `migration_planned` | Plan accepted a target | app, component, origin, target, reason, via (`local` / `contract-net`), policy, params |
+| `migration_skipped` | Plan found no valid move | app, component, origin, target |
+| `migration_deferred` | several apps: another app moves first this cycle | app, component, by (the app that moves), policy |
+| `migration_done` / `migration_failed` | after Execute | app, component, origin, target, ready_s, seconds |
+| `agent_stopped` | SIGTERM/SIGINT | node (`{app: node}` with several apps), migration_in_flight |
 | `cnp_*` | Contract Net | see below |
 
 **OTLP metrics** (to the Collector, then Prometheus; label `run_id`):
 `macon_app_placement{continuum_node,component,app,migrable}` (1 where each
-component runs), `macon_agent_policy{policy}`, `macon_migrations_total{policy,result}`,
-`macon_last_migration_seconds{policy}` (= `ready_s`), and the Contract Net
+component runs), `macon_agent_policy{policy}`, `macon_migrations_total{policy,app,result}`,
+`macon_last_migration_seconds{policy,app}` (= `ready_s`), and the Contract Net
 series `macon_cnp_messages_total`, `macon_cnp_negotiations_total`,
 `macon_cnp_negotiation_seconds`, `macon_cnp_reserved_cores`. They feed the
 Grafana dashboards *Scenario run*, *MAS* and *QoS*. On shutdown the agent
@@ -178,10 +231,10 @@ section 3) as Kubernetes objects in the namespace `macon-agents`:
 |---|---|---|
 | Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`) |
 | Deployment `agent-<cloud>` | cloud (`cloud_agent: true`) | monitor-only (no components, passive), on its cloud node |
-| ConfigMap `agent-<x>-conf` | agent | `app.conf`, `metrics.conf` (from the app plug-in plus node CPU / link RTT), `policy.conf` and the policy's model if any, mounted at `/config` (hot reload still works) |
+| ConfigMap `agent-<x>-conf` | agent | `app.conf`, `metrics.conf` (from the app plug-in plus node CPU / link RTT), `policy.conf` and the policy's model if any, mounted at `/config` (hot reload still works); a domain with several apps: `apps.conf` plus `app-<app>.conf` / `metrics-<app>.conf` per app (`APPS_CONF=apps.conf`) |
 | ServiceAccount `agent-<x>` | agent | in-cluster auth (no kubeconfig) |
 | ClusterRole `macon-agents-<scenario>` | scenario | get/list nodes and pods (inventory, placement, hosts' pod check) |
-| Role `macon-agent-<x>` in the app namespace | agent with an app | get/list/watch Deployments, patch only the migrable ones |
+| Role `macon-agent-<x>` in each app namespace | agent with apps | get/list/watch Deployments, patch only the migrable ones |
 | Secret `macon-agents-xmpp` | scenario | one random password per XMPP account (`agent_<x>`, dashes as underscores), registered with `ejabberdctl` on every render; never printed |
 
 Each pod gets `PEERS` (all other agents), `OFFER_NODES` (its domain's nodes;
@@ -199,9 +252,9 @@ python3 -m macon.agents collect scenario.json run1 results/run1  # agent-<x>/eve
 python3 -m macon.agents delete  scenario.json                  # objects + XMPP accounts
 ```
 
-`macon up` and `macon run` call these themselves. Limitation: an agent manages
-one application; a domain with several apps gets an agent for the first one (a
-warning names the others).
+`macon up` and `macon run` call these themselves. A domain agent manages all
+the apps of its domain; `agents.per_app.<app>` in the scenario sets an app's
+`priority` and `params` (`docs/scenario.md`, section 3).
 
 ## Environment
 
@@ -220,6 +273,7 @@ warning names the others).
 | `OTLP_ENDPOINT`, `METRICS_EXPORT_S`, `OTEL_SERVICE_NAME` | unset (no export), `5`, `macon-agent` | The agent's own metrics |
 | `AGENT_CONFIG_DIR` | script dir | Where `policy.conf`, `metrics.conf`, `app.conf` live (`/config` in pods) |
 | `POLICY_CONF`, `METRICS_CONF`, `APP_CONF` | `policy.conf`, `metrics.conf`, `app.conf` | File names inside `AGENT_CONFIG_DIR` |
+| `APPS_CONF` | `apps.conf` | Index of several apps inside `AGENT_CONFIG_DIR`; used when it exists (then `APP_CONF` / `METRICS_CONF` are not) |
 | `POLICIES_DIR` | `AGENT_CONFIG_DIR/policies` if it exists, else the image's `policies/` | Policy files |
 | `APP_NAMESPACE`, `APP_DEPLOYMENT`, `APP_LABEL_SELECTOR` | `apps`, `qos-app`, `app=qos-app` | The managed app when there is no app conf (and its namespace) |
 | `AGENT_NODE` | unset | Node an agent without app answers for (cloud agent) |
@@ -442,8 +496,12 @@ TTL expiry, late PROPOSE). `tests/test_cnp_robust.py` (no XMPP, no
 Kubernetes: stub agents on an in-memory bus that dispatches like SPADE): lease
 renewal and expiry, adoption after a host restart, pod check, release on stop
 (holder, host, open negotiation), no CFP to peers offering only the origin,
-the backoff and its resets, message templates, narration. In the
-agent image:
+the backoff and its resets, message templates, narration.
+`tests/test_multiapp.py` (no XMPP, no Kubernetes: the real agent and its MAPE
+behaviours on a fake cluster, metric source and actuator): two apps in one
+agent (both monitored, one migration per cycle, priority and QoS order, no
+starvation, capacity across apps, Contract Net offers counting all apps,
+per-app params) and the single-app layout. In the agent image:
 
 ```bash
 docker run --rm --network host -u 1000:1000 -v "$PWD/agent:/w:ro" -w /w \
@@ -470,7 +528,10 @@ emulated links (they run outside the cluster).
 
 ## Limitations
 
-- An agent manages one application; it moves one component at a time.
+- An agent moves one component at a time, across all the apps it manages (the
+  others wait for the next cycle after the cooldown).
+- The `own_cpu_cores` query of the included policies is per namespace: apps of
+  one agent should have their own namespaces (scenarios do: `app-<name>`).
 - A migration recreates the pod; its state is not transferred (the app models
   the restore time from `state_mib`).
 - Contract Net is peer to peer; a hierarchical manager is future work.

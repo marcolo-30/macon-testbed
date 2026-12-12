@@ -13,7 +13,7 @@ from macon import topology
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 FOG_RE = re.compile(r"^fog-([1-9][0-9]*)$")
 
-APP_TYPES = ("ubench", "qos-app")
+APP_TYPES = ("ubench", "qos-app", "container")
 ARMS = ("none", "cloud", "reactive")  # plus any policy in agent/policies/ (proactive, passive, ...)
 QOS_TERMS = ("latency", "throughput", "errors")
 DEFAULT_RAM_BUDGET_MB = 13000
@@ -57,8 +57,51 @@ def _number(value, where, positive=True):
     return value
 
 
+def _node_values(spec, where, allowed=topology.NODE_FIELDS):
+    """Validated subset of {profile, cpus, memory_mb} found in spec."""
+    out = {}
+    if "profile" in spec and "profile" in allowed:
+        out["profile"] = _name(spec["profile"], f"{where}.profile")
+    if "cpus" in spec:
+        out["cpus"] = _number(spec["cpus"], f"{where}.cpus")
+    if "memory_mb" in spec:
+        out["memory_mb"] = _int(spec["memory_mb"], f"{where}.memory_mb", 64)
+    return out
+
+
+def _tier_profiles(raw):
+    """variables.tf defaults with the scenario's partial per-tier values merged over them."""
+    tiers = {t: dict(v) for t, v in topology.tier_profiles().items()}
+    if raw is None:
+        return tiers
+    _keys(raw, "topology.tier_profiles", topology.TIERS)
+    for tier, spec in raw.items():
+        where = f"topology.tier_profiles.{tier}"
+        _keys(spec, where, topology.NODE_FIELDS)
+        tiers[tier].update(_node_values(spec, where))
+    return tiers
+
+
+def _link_profiles(raw):
+    """variables.tf defaults with the scenario's partial per-relation values merged over them."""
+    links = {k: dict(v) for k, v in topology.link_profiles().items()}
+    if raw is None:
+        return links
+    _keys(raw, "topology.link_profiles", topology.LINK_KEYS)
+    for rel, spec in raw.items():
+        where = f"topology.link_profiles.{rel}"
+        _keys(spec, where, ("rtt_ms", "jitter_ms", "loss_pct", "rate_mbit"))
+        for k, v in spec.items():
+            _number(v, f"{where}.{k}", positive=False)
+            if v < 0 or (k == "loss_pct" and v > 100):
+                _fail(f"{where}.{k}: expected a number {'between 0 and 100' if k == 'loss_pct' else '>= 0'}, got {v!r}")
+            links[rel][k] = v
+    return links
+
+
 def _topology(raw):
-    _keys(raw, "topology", ("fogs", "clouds", "ram_budget_mb"), required=("fogs",))
+    _keys(raw, "topology", ("fogs", "clouds", "ram_budget_mb", "tier_profiles", "link_profiles", "nodes"),
+          required=("fogs",))
     fogs = raw["fogs"]
     if not isinstance(fogs, dict) or not fogs:
         _fail("topology.fogs: expected a non-empty mapping such as {fog-1: {edges: 2}}")
@@ -68,16 +111,49 @@ def _topology(raw):
         if not m:
             _fail(f"topology.fogs: fog names must be fog-1, fog-2, ... (got '{key}')")
         spec = {} if spec is None else spec
-        _keys(spec, f"topology.fogs.{key}", ("edges",), required=("edges",))
-        indexed.append((int(m.group(1)), key, _int(spec["edges"], f"topology.fogs.{key}.edges", 0)))
+        _keys(spec, f"topology.fogs.{key}", ("edges",) + topology.NODE_FIELDS, required=("edges",))
+        indexed.append((int(m.group(1)), key, _int(spec["edges"], f"topology.fogs.{key}.edges", 0),
+                        _node_values(spec, f"topology.fogs.{key}")))
     indexed.sort()
     expected = [f"fog-{i}" for i in range(1, len(indexed) + 1)]
-    if [k for _, k, _ in indexed] != expected:
+    if [k for _, k, _, _ in indexed] != expected:
         _fail(f"topology.fogs: fogs must be numbered from 1 without gaps ({', '.join(expected)}), "
-              f"got {', '.join(k for _, k, _ in indexed)}")
+              f"got {', '.join(k for _, k, _, _ in indexed)}")
     clouds = _int(raw.get("clouds", 0), "topology.clouds", 0)
     budget = _int(raw.get("ram_budget_mb", DEFAULT_RAM_BUDGET_MB), "topology.ram_budget_mb", 1)
-    return [(k, e) for _, k, e in indexed], clouds, budget
+    design = {"tier_profiles": _tier_profiles(raw.get("tier_profiles")),
+              "link_profiles": _link_profiles(raw.get("link_profiles"))}
+    node_over = {k: v for _, k, _, v in indexed if v}
+    nodes_raw = raw.get("nodes")
+    if nodes_raw is not None:
+        if not isinstance(nodes_raw, dict):
+            _fail("topology.nodes: expected a mapping such as {edge-2: {cpus: 2, memory_mb: 2048, profile: rpi5}}")
+        for nname, spec in nodes_raw.items():
+            where = f"topology.nodes.{nname}"
+            _keys(spec, where, topology.NODE_FIELDS)
+            vals = _node_values(spec, where)
+            both = sorted(set(vals) & set(node_over.get(nname, {})))
+            if both:
+                _fail(f"{where}: {', '.join(both)} also set in topology.fogs.{nname}; set it in one place")
+            node_over.setdefault(nname, {}).update(vals)
+    return [(k, e) for _, k, e, _ in indexed], clouds, budget, design, node_over
+
+
+def _apply_node_values(nodes, design, node_over):
+    """Every node gets its effective profile, cpus and memory_mb (own values over its tier's)."""
+    names = [n["name"] for n in nodes]
+    for nname in node_over:
+        if nname not in names:
+            _fail(f"topology.nodes: unknown node '{nname}' (nodes: {', '.join(names)})")
+    cores = {}
+    for n in nodes:
+        tp = design["tier_profiles"][n["tier"]]
+        n.update({k: node_over.get(n["name"], {}).get(k, tp[k]) for k in topology.NODE_FIELDS})
+        seen = cores.setdefault(n["profile"], (n["cpus"], n["name"]))
+        if seen[0] != n["cpus"]:
+            _fail(f"topology: profile '{n['profile']}' has {seen[0]} cpus on {seen[1]} but {n['cpus']} on "
+                  f"{n['name']}; a profile name means one CPU quota (the agents size nodes by profile): "
+                  f"give {n['name']} its own profile")
 
 
 def _nodes(fogs, clouds):
@@ -225,7 +301,7 @@ def _apps(raw, domains, repo):
 
 def _agents(raw, repo):
     raw = {} if raw is None else raw
-    _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env"))
+    _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env", "per_app"))
     policy = raw.get("policy", "passive")
     if policy != "passive" and not (isinstance(policy, str) and (repo / "agent" / "policies" / f"{policy}.py").is_file()):
         _fail(f"agents.policy: 'passive' or a file in agent/policies/ (agent/policies/{policy}.py not found)")
@@ -243,6 +319,18 @@ def _agents(raw, repo):
         out["arm_params"] = arm_params
     if raw.get("env"):
         out["env"] = raw["env"]
+    per_app = raw.get("per_app") or {}
+    if not isinstance(per_app, dict):
+        _fail("agents.per_app: expected {app: {priority, params}}")
+    for app, spec in per_app.items():
+        where = f"agents.per_app.{app}"
+        _keys(spec, where, ("priority", "params"))
+        if spec.get("priority") is not None:
+            _int(spec["priority"], f"{where}.priority", 0)
+        if not isinstance(spec.get("params") or {}, dict):
+            _fail(f"{where}.params: expected a mapping")
+    if per_app:
+        out["per_app"] = {app: dict(spec) for app, spec in per_app.items()}
     return out
 
 
@@ -251,15 +339,15 @@ def resolve(raw, path, repo=topology.REPO):
     _keys(raw, "scenario", ("name", "topology", "domains", "apps", "agents", "arms", "seeds"),
           required=("name", "topology"))
     name = _name(raw["name"], "name", max_len=40)
-    fogs, clouds, budget = _topology(raw["topology"])
+    fogs, clouds, budget, design, node_over = _topology(raw["topology"])
     nodes = _nodes(fogs, clouds)
+    _apply_node_values(nodes, design, node_over)
 
     workers = len(nodes)
     if not 2 <= workers <= 16:
         _fail(f"topology: {workers} workers; the cluster needs between 2 and 16 "
               "(tc prio supports at most 16 bands, one per peer)")
-    profiles = topology.tier_profiles()
-    ram = sum(profiles[n["tier"]]["memory_mb"] for n in nodes)
+    ram = sum(n["memory_mb"] for n in nodes)
     if ram > budget:
         _fail(f"topology: worker memory ceilings add up to {ram} MB, above ram_budget_mb ({budget} MB); "
               "remove nodes or raise topology.ram_budget_mb")
@@ -267,6 +355,9 @@ def resolve(raw, path, repo=topology.REPO):
     domains = _domains(raw.get("domains"), [f for f, _ in fogs], nodes)
     apps = _apps(raw.get("apps"), domains, repo)
     agents = _agents(raw.get("agents"), repo)
+    for app in agents.get("per_app", {}):
+        if app not in {a["name"] for a in apps}:
+            _fail(f"agents.per_app.{app}: unknown app (apps: {', '.join(a['name'] for a in apps) or 'none'})")
 
     arms = raw.get("arms", ["reactive"])
     if not isinstance(arms, list) or not arms:
@@ -288,7 +379,7 @@ def resolve(raw, path, repo=topology.REPO):
 
     return {
         "name": name,
-        "topology": {"ram_budget_mb": budget},
+        "topology": dict({"ram_budget_mb": budget}, **design),
         "nodes": nodes,
         "domains": domains,
         "clouds": [n["name"] for n in nodes if n["tier"] == "cloud"],

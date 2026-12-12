@@ -13,15 +13,17 @@ from macon.scenario import ScenarioError, load
 
 
 def cmd_topology(sc, args):
-    profiles = topology.tier_profiles()
-    mv, uniform = topology.make_vars(sc)
+    tiers_changed, links_changed, custom = topology.overrides(sc)
+    mv, counts_only = topology.make_vars(sc)
     print(f"scenario {sc['name']} ({sc['path']})")
-    print(f"\nnodes: {len(sc['nodes'])} workers (k3d container in brackets)")
+    src = "design values from the scenario" if tiers_changed or custom else "tier profiles from infra/variables.tf"
+    print(f"\nnodes: {len(sc['nodes'])} workers ({src}; * = own values; k3d container in brackets)")
     for i, n in enumerate(sc["nodes"]):
-        p = profiles[n["tier"]]
+        p = topology.node_profile(sc, n)
         parent = f"parent {n['parent']}" if n["parent"] else ""
         domain = f"domain {n['domain']}" if n["domain"] else ""
-        print(f"  {n['name']:<9} {n['tier']:<6} {p['profile']:<8} {p['cpus']} cpu {p['memory_mb']:>5} MB  "
+        mark = "*" if n["name"] in custom else " "
+        print(f"  {n['name']:<9} {n['tier']:<6} {p['profile']:<10} {p['cpus']} cpu {p['memory_mb']:>5} MB{mark} "
               f"{parent:<13} {domain:<10} [agent-{i}]")
     print("\ndomains (one agent each):")
     for d, v in sc["domains"].items():
@@ -29,7 +31,8 @@ def cmd_topology(sc, args):
     print(f"clouds: {', '.join(sc['clouds']) or 'none'}"
           f"{' (one monitor-only agent each)' if sc['clouds'] and sc['agents']['cloud_agent'] else ''}")
     links = topology.links(sc)
-    print(f"\nlinks: {len(links)} (design values from infra/variables.tf; RTT split in half per direction)")
+    src = "design values from the scenario" if links_changed else "design values from infra/variables.tf"
+    print(f"\nlinks: {len(links)} ({src}; RTT split in half per direction)")
     for link in links:
         rate = f"{link['rate_mbit']} Mbit/s" if link["rate_mbit"] else "no rate limit"
         print(f"  {link['a']:>8} <-> {link['b']:<8} {link['relation']:<16} {link['rtt_ms']:>4} ms  "
@@ -42,8 +45,9 @@ def cmd_topology(sc, args):
               f"qos {a['qos']['kind']}, load {a['load']['profile']} x{a['load']['scale']}")
     print(f"agents: policy {sc['agents']['policy']} params {json.dumps(sc['agents']['params'])}")
     print(f"runs: arms {sc['arms']} x seeds {sc['seeds']}")
+    extra = sorted(topology.extra_env(sc))
     print("\nterraform: " + " ".join(f"{k}={v}" for k, v in mv.items())
-          + ("" if uniform else " + explicit workers list (edges per fog differ; see `macon tfvars`)"))
+          + ("" if counts_only else f" + {', '.join(extra)} (see `macon tfvars`)"))
     return 0
 
 
@@ -52,8 +56,9 @@ def cmd_tfvars(sc, args):
     if args.format == "json":
         out = {"fog_count": int(env["TF_VAR_fog_count"]), "edges_per_fog": int(env["TF_VAR_edges_per_fog"]),
                "cloud_count": int(env["TF_VAR_cloud_count"]), "ram_budget_mb": int(env["TF_VAR_ram_budget_mb"])}
-        if "TF_VAR_workers" in env:
-            out["workers"] = json.loads(env["TF_VAR_workers"])
+        for k in topology.EXTRA_TF_VARS:
+            if k in env:
+                out[k[len("TF_VAR_"):]] = json.loads(env[k])
         print(json.dumps(out, indent=1))
     else:
         for k, v in env.items():
@@ -64,12 +69,27 @@ def cmd_tfvars(sc, args):
 def cmd_plan(sc, args):
     """terraform plan of infra/ with the scenario's inputs (read-only)."""
     env = dict(os.environ)
-    env.pop("TF_VAR_workers", None)
+    for k in topology.EXTRA_TF_VARS:
+        env.pop(k, None)
     env.update(topology.tf_env(sc))
     infra = str(topology.REPO / "infra")
     subprocess.run(["terraform", f"-chdir={infra}", "init", "-input=false"], env=env, check=True,
                    stdout=subprocess.DEVNULL)
     return subprocess.run(["terraform", f"-chdir={infra}", "plan", "-input=false", "-no-color"], env=env).returncode
+
+
+def cmd_verify(sc, args):
+    """make verify with the scenario's counts and design values (read-only checks)."""
+    mv, _ = topology.make_vars(sc)
+    env = dict(os.environ)
+    env.update(topology.verify_env(sc))
+    argv = ["make", "verify"] + [f"{k}={v}" for k, v in mv.items()]
+    print("$ " + " ".join(argv) + " (with DESIGN_LINKS_JSON / DESIGN_NODES_JSON from the scenario)")
+    if args.dry_run:
+        for k, v in topology.verify_env(sc).items():
+            print(f"export {k}='{v}'")
+        return 0
+    return subprocess.run(argv, cwd=topology.REPO, env=env).returncode
 
 
 def cmd_up(sc, args):
@@ -94,6 +114,14 @@ def cmd_report(sc, args):
     return 0
 
 
+def cmd_validate(sc, args):
+    print(f"{sc['name']}: valid")
+    if not args.live:
+        return 0
+    from macon import contract
+    return 1 if contract.check(sc, args.prometheus, args.window_s) else 0
+
+
 def parser():
     p = argparse.ArgumentParser(prog="macon", description="MACON testbed scenarios (docs/scenario.md)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -104,11 +132,16 @@ def parser():
         s.set_defaults(fn=fn)
         return s
 
-    add("validate", lambda sc, a: print(f"{sc['name']}: valid") or 0, "validate the scenario")
+    s = add("validate", cmd_validate, "validate the scenario (--live: also the QoS contract in Prometheus)")
+    s.add_argument("--live", action="store_true", help="check that the deployed apps export the QoS contract")
+    s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
+    s.add_argument("--window-s", type=int, default=120, help="look back this many seconds (default 120)")
     add("topology", cmd_topology, "preview nodes, domains, links and RAM (applies nothing)")
     s = add("tfvars", cmd_tfvars, "print the Terraform inputs of infra/ for the scenario")
     s.add_argument("--format", choices=("env", "json"), default="env")
     add("plan", cmd_plan, "terraform plan of infra/ with the scenario's inputs (applies nothing)")
+    s = add("verify", cmd_verify, "make verify against the scenario's nodes, limits and design RTTs (read-only)")
+    s.add_argument("--dry-run", action="store_true", help="print the command and its environment only")
     s = add("up", cmd_up, "cluster (if it differs, with --yes) + apps + agents")
     s.add_argument("--yes", action="store_true", help="allow creating / changing the cluster")
     s.add_argument("--dry-run", action="store_true", help="print and validate (kubectl --dry-run=client)")

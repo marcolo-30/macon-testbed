@@ -52,7 +52,10 @@ class Naming(unittest.TestCase):
         self.assertEqual(a["namespace"], "app-a1")
         self.assertEqual(a["load"], {"profile": "ramp", "seed": 1, "scale": 1.0})
         self.assertEqual(s["agents"], {"policy": "passive", "params": {}, "cloud_agent": True})
-        self.assertEqual(s["topology"], {"ram_budget_mb": 13000})
+        self.assertEqual(s["topology"], {"ram_budget_mb": 13000, "tier_profiles": topology.tier_profiles(),
+                                         "link_profiles": topology.link_profiles()})
+        self.assertEqual({k: s["nodes"][0][k] for k in ("profile", "cpus", "memory_mb")},
+                         {"profile": "rpi", "cpus": 1, "memory_mb": 1024})
 
 
 class Domains(unittest.TestCase):
@@ -126,6 +129,16 @@ class Validation(unittest.TestCase):
         a = {"name": "a1", "type": "ubench", "domain": "d1", "qos": {"kind": "simple", "slo_ms": 1}}
         with self.assertRaisesRegex(ScenarioError, "duplicate app name"):
             sc(apps=[a, dict(a)])
+
+    def test_agents_per_app(self):
+        s = sc(agents={"per_app": {"a1": {"priority": 1, "params": {"qos_min": 0.9}}}})
+        self.assertEqual(s["agents"]["per_app"], {"a1": {"priority": 1, "params": {"qos_min": 0.9}}})
+        with self.assertRaisesRegex(ScenarioError, "agents.per_app.zz: unknown app"):
+            sc(agents={"per_app": {"zz": {"priority": 1}}})
+        with self.assertRaisesRegex(ScenarioError, "agents.per_app.a1.priority"):
+            sc(agents={"per_app": {"a1": {"priority": "high"}}})
+        with self.assertRaisesRegex(ScenarioError, "unknown key"):
+            sc(agents={"per_app": {"a1": {"weight": 2}}})
 
     def test_app_type(self):
         with self.assertRaisesRegex(ScenarioError, "ubench, qos-app"):

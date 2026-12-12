@@ -1,0 +1,35 @@
+# Heterogeneous nodes and links (v0.8): same hierarchy as current-7, but
+#   fog-1 is a bigger gateway (3 cpu, 3 GB) than fog-2, edge-2 is a faster board (rpi5),
+#   the cloud VM has 3 GB, the edge links to their own fog are shorter and edge <-> cloud
+#   is a slow WAN. Values not set here keep the infra/variables.tf defaults.
+# `macon topology scenarios/hetero.yaml` shows the effective values;
+# `macon tfvars` the Terraform inputs (tier_profiles, link_profiles and the workers list).
+name: hetero
+topology:
+  fogs:
+    fog-1: {edges: 2, cpus: 3, memory_mb: 3072, profile: gateway-xl}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+  nodes:
+    edge-2: {cpus: 2, memory_mb: 1536, profile: rpi5}   # a profile name means one CPU quota
+  tier_profiles:
+    cloud: {memory_mb: 3072}
+  link_profiles:
+    edge-fog-same: {rtt_ms: 6, jitter_ms: 0.5}
+    cloud-edge: {rtt_ms: 80, jitter_ms: 8, rate_mbit: 10}
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: app1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff-long}
+agents:
+  policy: reactive
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1]

@@ -1,12 +1,24 @@
 #!/usr/bin/env bash
 # Verify that the three layers match the requested topology.
 # Usage: make verify FOG=2 EDGE_PER_FOG=2 CLOUD=1   (same values used to create the cluster)
+#        python3 -m macon verify scenarios/<x>.yaml   (a scenario's nodes, limits and design RTTs)
+# Optional environment (set by `macon verify`; without them the infra/variables.tf defaults apply):
+#   DESIGN_LINKS_JSON  {"<relation>": rtt_ms, ...}  design RTT per link relation
+#   DESIGN_NODES_JSON  {"<node>": {"tier", "parent", "cpus", "memory_mb", ...}, ...}  expected workers
 set -u
 cd "$(dirname "$0")/.."
 export KUBECONFIG="$PWD/infra/.generated/kubeconfig-continuum.yaml"
+export DESIGN_LINKS_JSON=${DESIGN_LINKS_JSON:-}
+export DESIGN_NODES_JSON=${DESIGN_NODES_JSON:-}
 
 FOG=${FOG:-1}; EDGE_PER_FOG=${EDGE_PER_FOG:-1}; CLOUD=${CLOUD:-1}
 EDGE=$((FOG * EDGE_PER_FOG))
+if [ -n "$DESIGN_NODES_JSON" ]; then   # counts from the explicit node list (any hierarchy)
+  read -r EDGE FOG CLOUD < <(python3 -c '
+import json, os
+n = json.loads(os.environ["DESIGN_NODES_JSON"])
+print(*[sum(1 for v in n.values() if v["tier"] == t) for t in ("edge", "fog", "cloud")])')
+fi
 WORKERS=$((EDGE + FOG + CLOUD))
 LINKS=$((WORKERS * (WORKERS - 1)))
 export LINKS
@@ -33,7 +45,11 @@ wait_prom() {  # <expr> <expected> <description>; retries for up to 2 minutes
   [ "$got" = "$2" ]; check "$3 (got $got, expected $2)" $?
 }
 
-echo "Topology: $FOG fog, $EDGE_PER_FOG edge per fog ($EDGE edge), $CLOUD cloud = $WORKERS workers, $LINKS directed links"
+if [ -n "$DESIGN_NODES_JSON" ]; then
+  echo "Topology (from DESIGN_NODES_JSON): $FOG fog, $EDGE edge, $CLOUD cloud = $WORKERS workers, $LINKS directed links"
+else
+  echo "Topology: $FOG fog, $EDGE_PER_FOG edge per fog ($EDGE edge), $CLOUD cloud = $WORKERS workers, $LINKS directed links"
+fi
 
 echo "== management plane"
 curl -s localhost:9090/-/ready | grep -q Ready; check "Prometheus ready" $?
@@ -48,22 +64,40 @@ for t in edge:$EDGE fog:$FOG cloud:$CLOUD; do
   [ "$got" -eq "$want" ]; check "$tier nodes (got $got, expected $want)" $?
 done
 
-for i in $(seq 1 "$EDGE"); do
-  want="fog-$(( (i - 1) / EDGE_PER_FOG + 1 ))"
-  got=$(kubectl get nodes -l "continuum/name=edge-$i" -L continuum/parent --no-headers 2>/dev/null | awk '{print $NF}')
-  [ "$got" = "$want" ]; check "edge-$i hangs from $want (got ${got:-none})" $?
-done
+# Expected edge -> parent pairs and per-node limits ("<name> <nano cpus> <memory bytes>")
+if [ -n "$DESIGN_NODES_JSON" ]; then
+  PARENTS=$(python3 -c '
+import json, os
+for k, v in json.loads(os.environ["DESIGN_NODES_JSON"]).items():
+    if v["tier"] == "edge":
+        print(k, v["parent"])')
+  LIMITS=$(python3 -c '
+import json, os
+for k, v in json.loads(os.environ["DESIGN_NODES_JSON"]).items():
+    print(k, int(round(v["cpus"] * 1e9)), int(v["memory_mb"]) * 1048576)')
+else
+  PARENTS=$(for i in $(seq 1 "$EDGE"); do echo "edge-$i fog-$(( (i - 1) / EDGE_PER_FOG + 1 ))"; done)
+  LIMITS=""
+fi
+while read -r name want; do
+  [ -n "$name" ] || continue
+  got=$(kubectl get nodes -l "continuum/name=$name" -L continuum/parent --no-headers 2>/dev/null | awk '{print $NF}')
+  [ "$got" = "$want" ]; check "$name hangs from $want (got ${got:-none})" $?
+done <<< "$PARENTS"
 
-while read -r node tier; do
-  case "$tier" in
-    edge)  c=1000000000; m=1073741824 ;;
-    fog)   c=2000000000; m=2147483648 ;;
-    cloud) c=4000000000; m=4294967296 ;;
-    *)     c=-1; m=-1 ;;
-  esac
+while read -r node tier name; do
+  want=$(echo "$LIMITS" | awk -v n="$name" '$1 == n {print $2, $3}')
+  if [ -z "$want" ]; then
+    case "$tier" in
+      edge)  want="1000000000 1073741824" ;;
+      fog)   want="2000000000 2147483648" ;;
+      cloud) want="4000000000 4294967296" ;;
+      *)     want="-1 -1" ;;
+    esac
+  fi
   got=$(docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' "$node" 2>/dev/null)
-  [ "$got" = "$c $m" ]; check "limits on $node ($tier): $got" $?
-done < <(kubectl get nodes -l continuum/name -L continuum/tier --no-headers 2>/dev/null | awk '{print $1, $NF}')
+  [ "$got" = "$want" ]; check "limits on $node ($name, $tier): $got (expected $want)" $?
+done < <(kubectl get nodes -l continuum/name -L continuum/tier,continuum/name --no-headers 2>/dev/null | awk '{print $1, $(NF-1), $NF}')
 
 kubectl get node k3d-continuum-server-0 -o jsonpath='{.spec.taints[*].key}' 2>/dev/null | grep -q control-plane; check "control plane tainted" $?
 SYS=$(kubectl -n kube-system get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName --no-headers 2>/dev/null | grep -E '^(coredns|metrics-server|local-path-provisioner)')
@@ -98,9 +132,11 @@ sleep 60   # let the probe collect samples
 LAT=$(python3 - <<'PYEOF'
 import json, os, subprocess, urllib.parse, urllib.request
 
-# Design RTT in ms by relation: keep in sync with link_profiles in infra/variables.tf
+# Design RTT in ms by relation. Default: keep in sync with link_profiles in infra/variables.tf;
+# `macon verify` passes the scenario's effective values in DESIGN_LINKS_JSON.
 DESIGN = {"edge-fog-same": 10, "edge-fog-other": 30, "edge-edge-same": 20, "edge-edge-other": 40,
           "fog-fog": 20, "cloud-fog": 40, "cloud-edge": 50, "cloud-cloud": 2}
+DESIGN.update(json.loads(os.environ.get("DESIGN_LINKS_JSON") or "{}"))
 
 out = subprocess.run(["kubectl", "get", "nodes", "-l", "continuum/name", "-o", "json"],
                      capture_output=True, text=True).stdout

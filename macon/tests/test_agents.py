@@ -213,11 +213,69 @@ class Render(unittest.TestCase):
         self.assertEqual(dep["spec"]["template"]["metadata"]["annotations"]["macon/image-id"], "abc")
 
     def test_several_apps_in_a_domain(self):
+        """One agent manages both apps of d1: an apps.conf index, one app / metrics
+        conf per app, a Role in each app namespace, APPS_CONF set."""
         scenario = {**SCENARIO, "apps": SCENARIO["apps"] + [
-            {"name": "blog", "type": "fake", "domain": "d1", "namespace": "app-blog"}]}
-        with self.assertWarns(UserWarning):
-            deps = by_kind(render(scenario), "Deployment")
-        self.assertEqual(env_of(deps[("macon-agents", "agent-d1")])["APP_NAMESPACE"], "app-shop")
+            {"name": "blog", "type": "fake", "domain": "d1", "namespace": "app-blog"}],
+            "agents": {**SCENARIO["agents"], "per_app": {
+                "blog": {"priority": 1, "params": {"qos_min": 0.9}}}}}
+        docs = render(scenario)
+        deps = by_kind(docs, "Deployment")
+        env = env_of(deps[("macon-agents", "agent-d1")])
+        self.assertEqual(env["APPS_CONF"], "apps.conf")
+        self.assertEqual(env["APP_NAMESPACE"], "app-shop")            # the first app
+        self.assertNotIn("APPS_CONF", env_of(deps[("macon-agents", "agent-d2")]))
+        d1 = by_kind(docs, "ConfigMap")[("macon-agents", "agent-d1-conf")]["data"]
+        self.assertEqual(sorted(d1), ["app-blog.conf", "app-shop.conf", "apps.conf",
+                                      "metrics-blog.conf", "metrics-shop.conf", "policy.conf"])
+        self.assertEqual(json.loads(d1["apps.conf"]), {"apps": [
+            {"name": "shop", "app_conf": "app-shop.conf", "metrics_conf": "metrics-shop.conf",
+             "namespace": "app-shop"},
+            {"name": "blog", "app_conf": "app-blog.conf", "metrics_conf": "metrics-blog.conf",
+             "namespace": "app-blog", "priority": 1, "params": {"qos_min": 0.9}}]})
+        self.assertEqual(json.loads(d1["policy.conf"]), {"policy": "qos_cnp", "params": {"qos_min": 0.7}})
+        self.assertEqual(json.loads(d1["app-blog.conf"])["components"]["worker"]["deployment"], "blog-worker")
+        self.assertIn('app="blog"', json.loads(d1["metrics-blog.conf"])["app_qos"]["query"])
+        self.assertEqual(sorted(json.loads(d1["metrics-shop.conf"])), ["app_qos", "link_rtt_ms", "node_cpu_cores"])
+        roles = by_kind(docs, "Role")
+        self.assertEqual(sorted(roles), [("app-blog", "macon-agent-d1"), ("app-shop", "macon-agent-d1")])
+        for ns, dep in (("app-shop", "shop-worker"), ("app-blog", "blog-worker")):
+            patch = [r for r in roles[(ns, "macon-agent-d1")]["rules"] if "patch" in r["verbs"]]
+            self.assertEqual(patch[0]["resourceNames"], [dep])
+            rb = by_kind(docs, "RoleBinding")[(ns, "macon-agent-d1")]
+            self.assertEqual(rb["subjects"][0]["name"], "agent-d1")
+        self.assertEqual(agents.plan(scenario)[0]["app"]["name"], "shop")
+        self.assertEqual([a["name"] for a in agents.plan(scenario)[0]["apps"]], ["shop", "blog"])
+
+    def test_several_apps_one_namespace_one_role(self):
+        scenario = {**SCENARIO, "apps": SCENARIO["apps"] + [
+            {"name": "blog", "type": "fake", "domain": "d1", "namespace": "app-shop"}]}
+        roles = by_kind(render(scenario), "Role")
+        self.assertEqual(list(roles), [("app-shop", "macon-agent-d1")])
+        patch = [r for r in roles[("app-shop", "macon-agent-d1")]["rules"] if "patch" in r["verbs"]]
+        self.assertEqual(patch[0]["resourceNames"], ["blog-worker", "shop-worker"])
+
+    def test_several_apps_passive_arm_has_no_app_params(self):
+        scenario = {**SCENARIO, "apps": SCENARIO["apps"] + [
+            {"name": "blog", "type": "fake", "domain": "d1", "namespace": "app-blog"}],
+            "agents": {**SCENARIO["agents"], "per_app": {"blog": {"params": {"qos_min": 0.9}}}}}
+        d1 = by_kind(render(scenario, arm="passive"), "ConfigMap")[("macon-agents", "agent-d1-conf")]["data"]
+        self.assertNotIn("params", json.loads(d1["apps.conf"])["apps"][1])
+        self.assertEqual(json.loads(d1["policy.conf"]), {"policy": "", "params": {}})
+
+    def test_one_app_per_app_params_go_into_policy_conf(self):
+        scenario = {**SCENARIO, "agents": {**SCENARIO["agents"], "per_app": {
+            "shop": {"priority": 3, "params": {"sustain": 2}}}}}
+        cms = by_kind(render(scenario), "ConfigMap")
+        d1 = cms[("macon-agents", "agent-d1-conf")]["data"]
+        self.assertEqual(sorted(d1), ["app.conf", "metrics.conf", "policy.conf"])   # layout of one app
+        self.assertEqual(json.loads(d1["policy.conf"])["params"], {"qos_min": 0.7, "sustain": 2})
+
+    def test_one_app_layout_unchanged(self):
+        docs = render()
+        d1 = by_kind(docs, "ConfigMap")[("macon-agents", "agent-d1-conf")]["data"]
+        self.assertEqual(sorted(d1), ["app.conf", "metrics.conf", "policy.conf"])
+        self.assertNotIn("APPS_CONF", env_of(by_kind(docs, "Deployment")[("macon-agents", "agent-d1")]))
 
     def test_missing_app_plugin(self):
         scenario = {**SCENARIO, "apps": [{"name": "x", "type": "nope", "domain": "d1",
