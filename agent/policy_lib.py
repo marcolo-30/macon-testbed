@@ -12,6 +12,12 @@ policies can share the same "where" and differ only in "when":
   best_node(agent, comp, ...)  best node of my domain, REMOTE (ask other agents) or None
   breach_if_moved(...)         does the demand fit on a node? (0 / 1)
   go_home_by_cost(...)         is going home cheaper than staying (migration included)?
+  cores_on(agent, node)        cores the app's components use or will use on a node
+
+An agent may manage several apps: `agent` is then the app's view (agent.App) and
+free / stay_free / breach_if_moved also count the components of the agent's OTHER
+apps on the node (agent.sibling_cores, built from cores_on), so two apps of one
+agent do not plan onto the same free cores. With one app that term is 0.
 
 All read agent.knowledge, filled by the Monitor with the policy's metrics plus the
 agent's own (node_cpu_cores, link_rtt_ms). Names used here:
@@ -67,6 +73,28 @@ def own_cpu(agent, comp):
     return None if v is None else max(0.0, float(v))
 
 
+def component_cores(agent, comp):
+    """Cores a component uses or will use: a migrable one its offered load
+    (demand_cores, no headroom) when measured, else (and for the others) its pod's CPU."""
+    if agent.components.get(comp, {}).get("migrable"):
+        v = k(agent, "demand_cores", comp)
+        if v:
+            return max(0.0, float(v))
+    return own_cpu(agent, comp) or 0.0
+
+
+def cores_on(agent, node):
+    """Cores of this app's components placed on node (see component_cores)."""
+    return sum(component_cores(agent, c) for c, n in agent.placement.items()
+               if n == node and c in agent.components)
+
+
+def others(agent, node):
+    """Cores the agent's other apps use or will use on node (0 with one app)."""
+    f = getattr(agent, "sibling_cores", None)
+    return float(f(node)) if f else 0.0
+
+
 def demand(agent, comp, headroom=1.1):
     """Cores the component needs: the offered load when the policy measures it
     (demand_cores), else what its pod uses now (an underestimate when saturated)."""
@@ -79,10 +107,13 @@ def demand(agent, comp, headroom=1.1):
 
 
 def free(agent, node):
+    """Free cores: capacity - max(measured CPU, other apps' components [+ hosted for
+    other agents]) - pending reservations (- the Contract Net margin, my domain)."""
     c = agent.cnp
+    extra = others(agent, node)
     if c and node in c.offer_nodes:
-        return max(0.0, c.free_cores(node))
-    return max(0.0, capacity(agent, node) - cpu(agent, node))
+        return max(0.0, c.free_cores(node, extra))
+    return max(0.0, capacity(agent, node) - max(cpu(agent, node), extra))
 
 
 def stay_free(agent, comp):
@@ -90,8 +121,8 @@ def stay_free(agent, comp):
     here = agent.placement.get(comp)
     own = own_cpu(agent, comp)
     if own is None:
-        return capacity(agent, here)
-    return max(0.0, capacity(agent, here) - max(0.0, cpu(agent, here) - own))
+        return max(0.0, capacity(agent, here) - others(agent, here))
+    return max(0.0, capacity(agent, here) - max(0.0, cpu(agent, here) - own, others(agent, here)))
 
 
 def peers_of(agent, comp):
@@ -154,11 +185,13 @@ def best_node(agent, comp, qos=None, qos_min=0.8, margin=0.05, local_min_fit=0.8
         return None, scores
     base, factor, cap = cfp_backoff
     last = getattr(agent, "last_cfp", {}).get(comp, float("-inf"))
+    key = getattr(agent, "cnp_key", None)
+    ck = key(comp) if key else comp                 # <app>/<comp> with several apps
     if c.freed_at > last:
-        c.streak[comp] = 0
-    wait = cnp.backoff_s(c.streak.get(comp, 0), base, factor, cap) - (time.monotonic() - last)
+        c.streak[ck] = 0
+    wait = cnp.backoff_s(c.streak.get(ck, 0), base, factor, cap) - (time.monotonic() - last)
     if wait > 0:
-        scores[REMOTE] = f"asked recently ({c.streak.get(comp, 0)} without offer), next in {wait:.0f} s"
+        scores[REMOTE] = f"asked recently ({c.streak.get(ck, 0)} without offer), next in {wait:.0f} s"
         return None, scores
     scores[REMOTE] = f"ask the other agents: demand {need:.2f} cores, score to beat {stay + margin:.3f}"
     agent.cfp_min_score = round(stay + margin, 3)
@@ -176,7 +209,7 @@ def breach_if_moved(agent, comp, node, cores=None):
     here = agent.placement.get(comp)
     used = cpu(agent, node) - ((own_cpu(agent, comp) or 0.0) if node == here else 0.0)
     need = demand(agent, comp, headroom=1.0) if cores is None else cores
-    return 1.0 if need > capacity(agent, node) - max(0.0, used) else 0.0
+    return 1.0 if need > capacity(agent, node) - max(0.0, used, others(agent, node)) else 0.0
 
 
 def go_home_by_cost(agent, comp, home, p_here, p_home, horizon_s=30.0, w_slo=1.0, w_mig=10.0,

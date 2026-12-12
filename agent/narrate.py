@@ -195,4 +195,7 @@ def describe(kind, f, me, nodes):
         return f"{me} finished moving {comp} to {n(f.get('target'))} in {f.get('seconds') or 0:.0f} s"
     if kind == "migration_failed":
         return f"{me} could not move {comp} to {n(f.get('target'))}"
+    if kind == "migration_deferred":                 # several apps: one move at a time
+        return (f"{me} postpones moving {f.get('app')}'s {comp}: "
+                f"{f.get('by')} moves first (one move at a time)")
     return None

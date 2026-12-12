@@ -51,6 +51,8 @@ agents:
   arm_params:                      # optional: params of one arm, merged over params
     proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
   env: {}                          # optional: extra environment of every agent pod
+  per_app:                         # optional, per app: priority (lower moves first when several
+    app1: {priority: 1, params: {qos_min: 0.9}}   # apps of one agent want a move) and params over `params`
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
 arms: [none, reactive]             # none = no agents; cloud = migrable components on cloud-1, no agents;
                                    # reactive = agents.policy; any other name = that policy (e.g. proactive)
@@ -120,7 +122,7 @@ Unknown keys and bad types fail like every other scenario error.
  "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
  "clouds": ["cloud-1"],
  "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
- "agents": {"policy", "params", "cloud_agent", "arm_params"?, "env"?},
+ "agents": {"policy", "params", "cloud_agent", "arm_params"?, "env"?, "per_app"?},
  "arms": [...], "seeds": [...],
  "path": "<absolute path of the scenario file>"}
 ```
@@ -235,13 +237,20 @@ Each app type declares its components for the agent (`app.conf` format of
   `macon/apps/<type>.py` (`agent_conf`, `metrics_conf`; node CPU and link RTT
   queries are added unless the app defines them), policy.conf from `agents`
   (cloud agents and the arm `passive` are always passive).
+- A domain agent manages **every app of its domain**. With one app the ConfigMap
+  holds `app.conf`, `metrics.conf` and `policy.conf` (as in v0.7; `per_app` params
+  of that app go into policy.conf). With several it holds `apps.conf` (the index:
+  name, namespace, `priority` and `params` from `agents.per_app`),
+  `app-<app>.conf` and `metrics-<app>.conf` per app, and `policy.conf`; the pod
+  gets `APPS_CONF=apps.conf`. Every app has its own policy object (same policy,
+  its params over `agents.params`); the agent monitors all of them every cycle
+  and runs at most one migration at a time: lowest `priority` first, then the
+  worst QoS, then scenario order (`agent/README.md`, "Several apps").
 - Permissions: one ServiceAccount per agent (in-cluster auth); ClusterRole
-  get/list nodes and pods; in the managed app's namespace, get/list/watch
+  get/list nodes and pods; in the namespace of each managed app, get/list/watch
   Deployments and patch only the migrable ones.
 - Events: one `MACON_EVENT <json>` line per event on stdout; `collect` writes
   `results/<run>/agent-<x>/events.jsonl` and `agent.log` from the pod logs.
-- An agent manages one app: a domain with several apps gets an agent for the
-  first one (warning).
 - The agent does not assume the testbed: node label keys (`continuum/name`,
   `continuum/tier`, `continuum/parent`), the metric source and the actuator
   (patch the Deployment's nodeSelector) are configurable, with the testbed's

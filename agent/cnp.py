@@ -322,12 +322,19 @@ class ContractNet:
         links = self.agent.knowledge.get(self.rtt_metric) or {}
         return links.get(f"{a}->{b}") or links.get(f"{b}->{a}") or 50.0
 
-    def free_cores(self, node):
-        """Free cores on one of my nodes, after reservations (for local decisions too)."""
+    def free_cores(self, node, extra=0.0):
+        """Free cores on one of my nodes, after reservations (for local decisions too).
+        extra: cores of the agent's other apps there (counted like occupied capacity)."""
         r = self.reservations
         return free_cores(self.node_capacity(node), self.measured(node) or 0.0,
-                          r.cores(node, ("occupied",)), r.cores(node, ("proposed", "accepted")),
+                          r.cores(node, ("occupied",)) + extra, r.cores(node, ("proposed", "accepted")),
                           self.margin_cores)
+
+    def committed(self, node):
+        """Cores the agent's own apps use or will use on node (agent.committed_cores;
+        0 with one app or without the hook)."""
+        f = getattr(self.agent, "committed_cores", None)
+        return float(f(node)) if f else 0.0
 
     def candidates(self, cfp):
         peers = cfp.get("peer_nodes") or []
@@ -340,7 +347,7 @@ class ContractNet:
             out.append({
                 "node": node, "tier": info.get("tier"), "profile": info.get("profile"),
                 "capacity": self.node_capacity(node), "measured": self.measured(node),
-                "occupied": r.cores(node, ("occupied",)),
+                "occupied": r.cores(node, ("occupied",)) + self.committed(node),
                 "pending": r.cores(node, ("proposed", "accepted")),
                 "margin": self.margin_cores,
                 "rtt_peers_ms": round(sum(self.rtt(node, p) for p in peers) / len(peers), 1)
