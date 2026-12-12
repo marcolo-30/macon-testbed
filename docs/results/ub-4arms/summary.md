@@ -1,45 +1,47 @@
-# ub-4arms: 40 runs
+# ub-4arms: 36 runs
+
+Testbed stalled 295 s during ub-4arms-reactive-s12 (host sleep or freeze): seed 12 dropped from every arm.
 
 Median per arm (range over seeds). QoS time columns in seconds.
 
 | Arm | n | qos_mean | t_qos_ge_0_9 | t_qos_ge_0_5 | t_qos_lt_0_8 | qos_min | p95_max_s | migrations | pause_s | cost_units |
 |---|---|---|---|---|---|---|---|---|---|---|
-| none | 10 | 0.579 [0.555, 0.613] | 348 [325, 365] | 400 [380, 430] | 358 [330, 375] | 0.014 [0.011, 0.016] | 20 [19, 20] | 0.000 [0, 0] | 0.000 [0, 0] | 631 [602, 658] |
-| cloud | 10 | 0.992 [0.991, 0.994] | 718 [685, 730] | 718 [685, 730] | 0.000 [0.000, 0.000] | 0.982 [0.968, 0.986] | 0.300 [0.299, 1.125] | 0.000 [0, 0] | 0.000 [0, 0] | 1788 [1704, 1864] |
-| reactive | 10 | 0.858 [0.632, 0.880] | 495 [470, 530] | 630 [600, 645] | 152 [130, 445] | 0.102 [0.000, 0.157] | 8.602 [4.919, 30] | 6.000 [6, 6] | 40 [38, 42] | 1016 [968, 1340] |
-| proactive | 10 | 0.954 [0.886, 0.964] | 575 [475, 615] | 718 [640, 730] | 40 [5.000, 140] | 0.745 [0.000, 0.795] | 14 [2.936, 30] | 6.000 [6, 7] | 33 [27, 38] | 1097 [1022, 1140] |
+| none | 9 | 0.578 [0.555, 0.604] | 345 [325, 365] | 400 [380, 425] | 360 [345, 375] | 0.013 [0.011, 0.016] | 20 [20, 20] | 0 [0, 0] | 0 [0, 0] | 631 [614, 658] |
+| cloud | 9 | 0.992 [0.991, 0.993] | 715 [685, 730] | 715 [685, 730] | 0.000 [0.000, 0.000] | 0.981 [0.968, 0.983] | 0.300 [0.299, 1.125] | 0 [0, 0] | 0 [0, 0] | 1790 [1745, 1864] |
+| reactive | 9 | 0.859 [0.829, 0.880] | 495 [470, 530] | 630 [600, 645] | 150 [130, 180] | 0.106 [0.000, 0.157] | 8.515 [4.919, 30] | 6 [6, 6] | 40 [38, 42] | 1010 [968, 1078] |
+| proactive | 9 | 0.954 [0.886, 0.958] | 575 [475, 585] | 715 [640, 730] | 40 [20, 140] | 0.728 [0.000, 0.771] | 4.352 [2.936, 30] | 6 [6, 7] | 33 [30, 38] | 1099 [1022, 1140] |
 
 Paired by seed (b - a; exact Wilcoxon, two-sided).
 
 | a | b | metric | n | median a | median b | median b - a | b better in | p |
 |---|---|---|---|---|---|---|---|---|
-| none | cloud | qos_mean | 10 | 0.579 | 0.992 | 0.413 | 10/10 | 0.002 |
-| none | cloud | t_qos_ge_0_9 | 10 | 348 | 718 | 365 | 10/10 | 0.002 |
-| none | cloud | t_qos_lt_0_8 | 10 | 358 | 0.000 | -358 | 10/10 | 0.002 |
-| none | cloud | migrations | 10 | 0.000 | 0.000 | 0.000 | 0/10 | 1.0 |
-| none | cloud | cost_units | 10 | 631 | 1788 | 1160 | 0/10 | 0.002 |
-| none | reactive | qos_mean | 10 | 0.579 | 0.858 | 0.279 | 10/10 | 0.002 |
-| none | reactive | t_qos_ge_0_9 | 10 | 348 | 495 | 152 | 10/10 | 0.002 |
-| none | reactive | t_qos_lt_0_8 | 10 | 358 | 152 | -205 | 9/10 | 0.0039 |
-| none | reactive | migrations | 10 | 0.000 | 6.000 | 6.000 | 0/10 | 0.002 |
-| none | reactive | cost_units | 10 | 631 | 1016 | 391 | 0/10 | 0.002 |
-| none | proactive | qos_mean | 10 | 0.579 | 0.954 | 0.368 | 10/10 | 0.002 |
-| none | proactive | t_qos_ge_0_9 | 10 | 348 | 575 | 230 | 10/10 | 0.002 |
-| none | proactive | t_qos_lt_0_8 | 10 | 358 | 40 | -312 | 10/10 | 0.002 |
-| none | proactive | migrations | 10 | 0.000 | 6.000 | 6.000 | 0/10 | 0.002 |
-| none | proactive | cost_units | 10 | 631 | 1097 | 471 | 0/10 | 0.002 |
-| cloud | reactive | qos_mean | 10 | 0.992 | 0.858 | -0.134 | 0/10 | 0.002 |
-| cloud | reactive | t_qos_ge_0_9 | 10 | 718 | 495 | -220 | 0/10 | 0.002 |
-| cloud | reactive | t_qos_lt_0_8 | 10 | 0.000 | 152 | 152 | 0/10 | 0.002 |
-| cloud | reactive | migrations | 10 | 0.000 | 6.000 | 6.000 | 0/10 | 0.002 |
-| cloud | reactive | cost_units | 10 | 1788 | 1016 | -765 | 10/10 | 0.002 |
-| cloud | proactive | qos_mean | 10 | 0.992 | 0.954 | -0.038 | 0/10 | 0.002 |
-| cloud | proactive | t_qos_ge_0_9 | 10 | 718 | 575 | -142 | 0/10 | 0.002 |
-| cloud | proactive | t_qos_lt_0_8 | 10 | 0.000 | 40 | 40 | 0/10 | 0.002 |
-| cloud | proactive | migrations | 10 | 0.000 | 6.000 | 6.000 | 0/10 | 0.002 |
-| cloud | proactive | cost_units | 10 | 1788 | 1097 | -691 | 10/10 | 0.002 |
-| reactive | proactive | qos_mean | 10 | 0.858 | 0.954 | 0.091 | 10/10 | 0.002 |
-| reactive | proactive | t_qos_ge_0_9 | 10 | 495 | 575 | 78 | 10/10 | 0.002 |
-| reactive | proactive | t_qos_lt_0_8 | 10 | 152 | 40 | -115 | 10/10 | 0.002 |
-| reactive | proactive | migrations | 10 | 6.000 | 6.000 | 0.000 | 0/10 | 0.5 |
-| reactive | proactive | cost_units | 10 | 1016 | 1097 | 76 | 1/10 | 0.084 |
+| none | cloud | qos_mean | 9 | 0.578 | 0.992 | 0.414 | 9/9 | 0.0039 |
+| none | cloud | t_qos_ge_0_9 | 9 | 345 | 715 | 365 | 9/9 | 0.0039 |
+| none | cloud | t_qos_lt_0_8 | 9 | 360 | 0.000 | -360 | 9/9 | 0.0039 |
+| none | cloud | migrations | 9 | 0 | 0 | 0 | 0/9 | 1.0 |
+| none | cloud | cost_units | 9 | 631 | 1790 | 1162 | 0/9 | 0.0039 |
+| none | reactive | qos_mean | 9 | 0.578 | 0.859 | 0.283 | 9/9 | 0.0039 |
+| none | reactive | t_qos_ge_0_9 | 9 | 345 | 495 | 155 | 9/9 | 0.0039 |
+| none | reactive | t_qos_lt_0_8 | 9 | 360 | 150 | -205 | 9/9 | 0.0039 |
+| none | reactive | migrations | 9 | 0 | 6 | 6 | 0/9 | 0.0039 |
+| none | reactive | cost_units | 9 | 631 | 1010 | 390 | 0/9 | 0.0039 |
+| none | proactive | qos_mean | 9 | 0.578 | 0.954 | 0.375 | 9/9 | 0.0039 |
+| none | proactive | t_qos_ge_0_9 | 9 | 345 | 575 | 230 | 9/9 | 0.0039 |
+| none | proactive | t_qos_lt_0_8 | 9 | 360 | 40 | -310 | 9/9 | 0.0039 |
+| none | proactive | migrations | 9 | 0 | 6 | 6 | 0/9 | 0.0039 |
+| none | proactive | cost_units | 9 | 631 | 1099 | 474 | 0/9 | 0.0039 |
+| cloud | reactive | qos_mean | 9 | 0.992 | 0.859 | -0.134 | 0/9 | 0.0039 |
+| cloud | reactive | t_qos_ge_0_9 | 9 | 715 | 495 | -220 | 0/9 | 0.0039 |
+| cloud | reactive | t_qos_lt_0_8 | 9 | 0.000 | 150 | 150 | 0/9 | 0.0039 |
+| cloud | reactive | migrations | 9 | 0 | 6 | 6 | 0/9 | 0.0039 |
+| cloud | reactive | cost_units | 9 | 1790 | 1010 | -772 | 9/9 | 0.0039 |
+| cloud | proactive | qos_mean | 9 | 0.992 | 0.954 | -0.038 | 0/9 | 0.0039 |
+| cloud | proactive | t_qos_ge_0_9 | 9 | 715 | 575 | -145 | 0/9 | 0.0039 |
+| cloud | proactive | t_qos_lt_0_8 | 9 | 0.000 | 40 | 40 | 0/9 | 0.0039 |
+| cloud | proactive | migrations | 9 | 0 | 6 | 6 | 0/9 | 0.0039 |
+| cloud | proactive | cost_units | 9 | 1790 | 1099 | -692 | 9/9 | 0.0039 |
+| reactive | proactive | qos_mean | 9 | 0.859 | 0.954 | 0.088 | 9/9 | 0.0039 |
+| reactive | proactive | t_qos_ge_0_9 | 9 | 495 | 575 | 75 | 9/9 | 0.0039 |
+| reactive | proactive | t_qos_lt_0_8 | 9 | 150 | 40 | -115 | 9/9 | 0.0039 |
+| reactive | proactive | migrations | 9 | 6 | 6 | 0 | 0/9 | 0.5 |
+| reactive | proactive | cost_units | 9 | 1010 | 1099 | 86 | 0/9 | 0.0039 |

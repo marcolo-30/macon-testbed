@@ -324,7 +324,7 @@ Result (`scenarios/ub-4arms.yaml`, seeds 11-20 unseen by the model, n = 10 per a
 | Reactive | 0.858 | 152 s | 6 | 1016 |
 | Proactive | **0.954** | **40 s** | 6 | 1097 |
 
-The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) at about 8 % more cost (not significant, p = 0.084), and reaches 96 % of the static-cloud QoS at 39 % less cost.
+The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) and reaches 96 % of the static-cloud QoS at 39 % less cost. The host slept for 5 min during one reactive run (seed 12); without that seed (n = 9, as `macon report` does by default since it detects stalls) the conclusions hold and the proactive agent's extra cost, +8 %, is consistent (9/9 seeds, p = 0.004).
 
 ![QoS per run, paired by seed](docs/results/ub-4arms/figures/fig1_qos_paired.png)
 

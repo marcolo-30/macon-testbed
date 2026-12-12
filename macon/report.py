@@ -10,6 +10,10 @@ Prometheus queries every 5 s):
   migrations, pause_s      moves done by the agents and the seconds they took
   cores_s_<tier>           core-seconds the app's pods used on each tier (edge/fog/cloud)
   cost_units               sum of core-seconds x tier price (edge 1, fog 2, cloud 4)
+  stall_s                  seconds the testbed was stalled (host sleep or freeze; macon/health.py)
+
+A run with a stall is not valid: its seed is dropped from every arm (medians and
+comparisons stay paired) and listed in summary.md; --keep-stalled keeps it.
 
 Comparison: for every pair of arms, the seeds both have; median of each arm, the
 median difference and the exact Wilcoxon signed-rank test (scripts/compare-runs.py).
@@ -26,6 +30,7 @@ import sys
 import urllib.parse
 import urllib.request
 
+from macon import health
 from macon import scenario as scenario_mod
 from macon.runner import results_dir
 
@@ -110,6 +115,8 @@ def run_row(run_dir, sc, url):
                     moves += 1
                     pause += float(ev.get("seconds") or 0.0)
     row["migrations"], row["pause_s"] = moves, round(pause, 1)
+    h = health.check(url, s, e)
+    row["stall_s"], row["valid"] = h["stall_s"], h["ok"]
     return row
 
 
@@ -146,6 +153,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="macon report", description=__doc__.split("\n")[0])
     ap.add_argument("scenario")
     ap.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
+    ap.add_argument("--keep-stalled", action="store_true", help="keep runs during which the testbed stalled")
     a = ap.parse_args(argv)
     sc = scenario_mod.load(a.scenario)
     rows = []
@@ -165,11 +173,20 @@ def main(argv=None):
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         w.writerows(rows)
+    stalled = [r for r in rows if not r.get("valid", True)]
+    dropped = sorted({r["seed"] for r in stalled}) if not a.keep_stalled else []
+    all_rows, rows = rows, [r for r in rows if r["seed"] not in dropped]
     cmp = compare(rows, sc["arms"])
     with open(os.path.join(out, "runs.json"), "w") as f:
-        json.dump({"scenario": sc["name"], "runs": rows, "comparison": cmp}, f, indent=1)
+        json.dump({"scenario": sc["name"], "runs": all_rows, "dropped_seeds": dropped, "comparison": cmp}, f, indent=1)
 
-    lines = [f"# {sc['name']}: {len(rows)} runs", "",
+    lines = [f"# {sc['name']}: {len(rows)} runs", ""]
+    for r in stalled:
+        lines.append(f"Testbed stalled {r['stall_s']} s during {r['run']} (host sleep or freeze): "
+                     + (f"seed {r['seed']} dropped from every arm." if dropped else "kept (--keep-stalled)."))
+    if stalled:
+        lines.append("")
+    lines += [
              "Median per arm (range over seeds). QoS time columns in seconds.", "",
              "| Arm | n | " + " | ".join(METRICS) + " |", "|---|---|" + "---|" * len(METRICS)]
     for arm in sc["arms"]:

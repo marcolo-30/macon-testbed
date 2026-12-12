@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 import yaml
 
-from macon import plugins, topology
+from macon import health, plugins, topology
 from macon.kube import Kube, docs_of
 from macon.topology import REPO
 
@@ -355,6 +355,8 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
                 mod.collect(scenario, run, outdir)
         failed = [j for j, s in manifest["jobs"].items() if s not in ("complete", "dry-run")]
         manifest["status"] = "load-failed" if failed else "ok"
+        if not kube.dry_run:
+            manifest["health"] = host_health(manifest, log)
     except BaseException as e:
         manifest["status"] = f"aborted: {type(e).__name__}: {e}"
         raise
@@ -366,6 +368,21 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
             save()
     log(f"=== {run}: {manifest['status']} -> {outdir}")
     return manifest
+
+
+def host_health(manifest, log=print):
+    """Did the testbed stall (host sleep, VM freeze) during the load? See macon/health.py."""
+    t = manifest["times"]
+    url = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
+    try:
+        h = health.check(url, int(t["load_start"]["epoch"]), int(t["load_end"]["epoch"]) + 1)
+    except Exception as e:                       # Prometheus unreachable: say so, do not fail the run
+        log(f"    [warn] health check skipped: {type(e).__name__}: {e}")
+        return {"ok": None, "error": str(e)}
+    if not h["ok"]:
+        log(f"    [WARN] testbed stalled {h['stall_s']} s during the load (host sleep or freeze?): "
+            "`macon report` drops this seed")
+    return h
 
 
 def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):

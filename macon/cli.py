@@ -90,7 +90,7 @@ def cmd_run(sc, args):
 
 def cmd_report(sc, args):
     from macon import report
-    report.main([sc["path"], "--prometheus", args.prometheus])
+    report.main([sc["path"], "--prometheus", args.prometheus] + (["--keep-stalled"] if args.keep_stalled else []))
     return 0
 
 
@@ -125,6 +125,7 @@ def parser():
     s.add_argument("--settle-s", type=int, default=30, help="idle time after resetting the apps (s)")
     s = add("report", cmd_report, "per-run QoS, migrations and cost, arms compared by seed (Wilcoxon)")
     s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
+    s.add_argument("--keep-stalled", action="store_true", help="keep runs during which the testbed stalled")
     return p
 
 

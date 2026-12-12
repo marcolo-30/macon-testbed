@@ -12,7 +12,8 @@ Scenario [`scenarios/ub-4arms.yaml`](../../../scenarios/ub-4arms.yaml), run 2026
 | `reactive` | agents migrate after QoS < 0.8, return home in the quiet periods |
 | `proactive` | agents migrate when the tree predicts P(QoS < 0.8 within 30 s) >= 0.7; same return rule |
 
-Files: `summary.md` (medians and paired Wilcoxon, from `macon report`), `runs.csv` / `runs.json`
+Files: `summary.md` (medians and paired Wilcoxon from `macon report`, which drops seed 12: see below;
+`--keep-stalled` gives the n = 10 numbers), `runs.csv` / `runs.json`
 (one row per run), `timeseries.json` (QoS of the four arms and offered load, seed 11, 5 s step,
 from Prometheus), `figures/` (PDF and PNG). Redraw: `python scripts/paper_figures.py`.
 
