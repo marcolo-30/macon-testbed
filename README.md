@@ -191,7 +191,7 @@ Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. 
 
 See [`docs/persistence.md`](docs/persistence.md). In short:
 
-- **In git**: all configs and Grafana dashboards (`grafana/dashboards/*.json`).
+- **In git**: all configs and Grafana dashboards (`management/grafana/dashboards/*.json`).
 - **`./results/<run-id>/`**: experiment output. Keep it, it is the most important data.
 - **Docker volumes** (survive `make down`): `prometheus-data`, `ejabberd-db`, `grafana-data`, `agent-data`.
 - **Ephemeral**: the OTel collector, the k3d cluster and its pods.
@@ -338,7 +338,7 @@ The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s le
 | `k3d: command not found` | Install k3d (section 1) |
 | `port is already allocated` | Another process uses that port; stop it or edit the port mapping in `compose.yaml` |
 | No metrics from the cluster in Prometheus | Check `kubectl -n observability logs ds/otel-agent-edge-1`; pods reach the host through `host.k3d.internal:4317` |
-| ejabberd unhealthy | `docker compose logs ejabberd`; the XMPP domain in `ejabberd/ejabberd.yml` must match `XMPP_DOMAIN` |
+| ejabberd unhealthy | `docker compose logs ejabberd`; the XMPP domain in `management/ejabberd/ejabberd.yml` must match `XMPP_DOMAIN` |
 
 ## Security note
 
