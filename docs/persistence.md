@@ -3,7 +3,7 @@
 | Data | Where | Persist | How |
 |---|---|---|---|
 | Configs (compose, ejabberd, otel, prometheus, k8s) | git | Yes | repo |
-| Grafana dashboards | `grafana/dashboards/*.json` | Yes | repo (export from the UI) |
+| Grafana dashboards | `management/grafana/dashboards/*.json` | Yes | repo (export from the UI) |
 | Experiment results (agent decisions, CSV/JSONL, final metrics) | `./results/<run-id>/` | Yes, critical | bind mount + `make snapshot` |
 | Raw metrics (TSDB) | `prometheus-data` volume | Yes | volume + snapshot per run |
 | XMPP accounts | `ejabberd-db` volume | Optional | can be recreated with `make bootstrap` |
