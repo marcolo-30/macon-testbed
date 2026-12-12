@@ -2,7 +2,8 @@
 
 A microservice application defined by a service graph, inspired by µBench
 (Detti et al., IEEE TPDS 2023): one image (`ubench:dev`), every service of the
-graph runs it with a different `SERVICE`. A scenario app of `type: ubench`
+graph runs it with a different `SERVICE`. It is the general application of the
+v0.7 experiments (`scenarios/ub-4arms.yaml`). A scenario app of `type: ubench`
 points `spec` at a graph; `macon/apps/ubench.py` renders one Deployment and one
 Service per service and mounts the graph (with the scenario's `qos` block) from
 a ConfigMap.
@@ -63,6 +64,8 @@ Resource attributes `app`, `domain`, `component` (= service) become labels.
 | `app_qos` | entry | QoS 0..1 over the last 30 s (contract) |
 | `app_qos_term{term}` | entry | each term of the QoS |
 | `app_offered_cores` | every service | arrivals per second x mean CPU seconds of its job(s) |
+| `app_arrivals_total` | entry | requests that reached the entry, counted on arrival (contract: the load where it enters) |
+| `app_stage_duration_seconds` | every service | the same as `ubench_stage_duration_seconds`, under the contract's name |
 | `ubench_stage_duration_seconds` | every service | time per request in the service, without the downstream wait |
 | `ubench_e2e_duration_seconds{status}` | entry | end-to-end latency |
 | `ubench_requests_total{status}` | every service | requests served (ok, error) |

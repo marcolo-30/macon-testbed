@@ -1,19 +1,21 @@
 # MACON testbed
 
-Reproducible testbed for MACON experiments, split into two planes:
+Reproducible testbed for MACON experiments: multi-agent systems (SPADE, MAPE-K) that keep applications at a good QoS by moving their components across an emulated edge-fog-cloud continuum. It is split into two planes:
 
-- **Management plane** (docker compose): ejabberd (XMPP) + OpenTelemetry Collector + Prometheus + Grafana + your SPADE agent.
-- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and network latency, and runs an OpenTelemetry agent that ships metrics to the collector.
+- **Management plane** (docker compose, configs in `management/`): ejabberd (XMPP), OpenTelemetry Collector, Prometheus, Grafana, Loki and Alloy.
+- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and per-link network latency, and runs an OpenTelemetry agent and a latency probe. The applications and the MACON agents (one per domain, as pods) run here.
 
 ```
-┌─ MANAGEMENT PLANE (docker compose) ─────┐        ┌─ PLANE UNDER TEST (k3d + Terraform) ───┐
-│ MACON agent (SPADE) ←→ XMPP (ejabberd)  │        │ edge-1 edge-2   edge-3 edge-4          │
-│ OTel Collector → Prometheus → Grafana   │ ◄───── │     fog-1           fog-2              │
-│ ./results (experiment output)           │  OTLP  │            cloud-1                     │
-│                                         │ ─────► │ OTel agent + netprobe on every node    │
-└─────────────────────────────────────────┘ kube   └────────────────────────────────────────┘
-                                            config
+┌─ MANAGEMENT PLANE (docker compose) ─────┐        ┌─ PLANE UNDER TEST (k3d + Terraform) ─────┐
+│ XMPP (ejabberd)  ◄────── agent messages ─┼────────┤ MACON agents (pods, one per domain)       │
+│ OTel Collector → Prometheus → Grafana   │ ◄───── │ edge-1 edge-2   edge-3 edge-4  ← apps     │
+│ Alloy → Loki (agent events)             │  OTLP  │     fog-1           fog-2                 │
+│ ./results (experiment output)           │        │            cloud-1                        │
+└─────────────────────────────────────────┘        │ OTel agent + netprobe on every node       │
+                                                   └───────────────────────────────────────────┘
 ```
+
+One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, the domains, the applications with their QoS and load, the agents' policy, and the arms and seeds to compare. The `macon` CLI builds everything from it, runs it and reports the paired comparison.
 
 ## Project status
 
@@ -40,18 +42,37 @@ Reproducible testbed for MACON experiments, split into two planes:
 | Create everything from scratch (management, cluster, apps) | `make stack-up` |
 | Check the three layers against the topology | `make verify` |
 | Show the state of every layer | `make status` |
+| Preview a scenario (nodes, domains, links) | `python3 -m macon topology scenarios/<name>.yaml` |
+| Deploy a scenario (cluster if it differs, apps, agents) | `python3 -m macon up scenarios/<name>.yaml` |
+| Run its experiment (every arm x seed) | `python3 -m macon run scenarios/<name>.yaml` |
+| Medians per arm and paired comparison | `python3 -m macon report scenarios/<name>.yaml` |
+| Remove a scenario's agents and apps | `python3 -m macon down scenarios/<name>.yaml` |
 | Stop everything, keep the data (volumes) | `make stack-down` |
 | Delete everything, volumes included (asks for confirmation) | `make stack-nuke` |
-| Run one k6 load from a profile and seed | `make load-run PROFILE=onoff SEED=3` |
-| Start / follow / stop the MACON agent | `make agent-up` / `make agent-logs` / `make agent-stop` |
-| Run an experiment (policy x profile x seeds) | `make experiment RUN=... POLICY=... PROFILE=... SEEDS="1 2 3"` |
-| Compare two experiments run with the same seeds | `make compare A=... B=...` |
+| Run one k6 load from a profile and seed (v0.3 app) | `make load-run PROFILE=onoff SEED=3` |
 | List every target | `make` |
-| Preview the nodes and links a topology would create | `make topology` |
-| Preview what `cluster-up` would change | `make cluster-plan` |
+| Preview the nodes and links of a topology / what `cluster-up` would change | `make topology` / `make cluster-plan` |
 
 Each layer also has its own commands, so one layer can be recreated without touching the others:
-`make up` / `make down` (management plane), `make cluster-up` / `make cluster-down` (plane under test, `infra/`), `make apps-up` / `make apps-down` (applications, `workloads/`).
+`make up` / `make down` (management plane), `make cluster-up` / `make cluster-down` (plane under test, `infra/`), `make apps-up` / `make apps-down` (the v0.3 QoS app, `workloads/`).
+
+**Repository layout**
+
+| Folder | What |
+|---|---|
+| `agent/` | The MACON agent: MAPE loop, Contract Net, policies ([`agent/README.md`](agent/README.md)) |
+| `macon/` | The `macon` CLI: scenarios, app and agent plug-ins, runner, report |
+| `scenarios/` | Scenario files ([`docs/scenario.md`](docs/scenario.md)) |
+| `apps/` | Applications under test: `ubench` (general, [`apps/ubench/README.md`](apps/ubench/README.md)), `qos-app` (v0.3), `onco-pipeline` (v0.5) |
+| `loadgen/` | k6 script and load profiles |
+| `ml/` | Breach predictor of the proactive policy ([`ml/README.md`](ml/README.md)) |
+| `infra/` | Terraform of the plane under test (k3d, limits, netem, OTel agents) |
+| `k8s/`, `workloads/` | Kubernetes manifests; Terraform of the v0.3 app |
+| `management/` | Configs of the management plane services (Grafana dashboards as code in `management/grafana/dashboards/`) |
+| `tools/` | Latency probe (`netprobe`) and offline results viewer |
+| `scripts/` | Make helpers, experiment and plotting scripts |
+| `docs/` | Contracts and published results ([`docs/results/`](docs/results/)) |
+| `experiments/` | Cost weights of the v0.4 experiments |
 
 **Topology**
 
@@ -81,15 +102,16 @@ Design round-trip time between nodes (emulated with `tc netem`, plus jitter and 
 
 Node profiles (CPU quota and memory ceiling, enforced with cgroups): edge 1 CPU / 1 GB, fog 2 CPUs / 2 GB, cloud 4 CPUs / 4 GB. The ceilings are limits, not reservations: with 7 workers the whole stack uses about 3.5 GiB at rest.
 
-**What works in v0.4.0**
+**What works in v0.7.0**
 
 - Plane under test with configurable edge, fog and cloud nodes: CPU/memory limits, per-link latency, jitter and loss.
-- Synthetic QoS application: each request consumes a configurable amount of CPU time, so request latency degrades when the node is saturated.
-- k6 load profiles (ramp, on/off, mixed) generated from a seed: the same seed gives the same load for every policy.
-- MACON agent (SPADE, MAPE-K loop) that migrates the application between nodes; policies are hot-swappable (`passive`, `threshold`), with a least-privilege ServiceAccount. See [`agent/README.md`](agent/README.md).
-- `make experiment`: every run starts from the same state, records a manifest (git SHA, config, versions, node limits), the time series, the agent events, a summary with the cost J, and a figure.
+- Scenarios: one file deploys the infrastructure, the applications and the agents, and defines the experiment (arms x seeds, arm order rotated per seed, one manifest per run, stall detection).
+- Applications with a common QoS contract (`app_qos`, 0-1): `ubench`, a µBench-style microservice graph (CPU, memory, I/O, state, migrable components), plus the v0.3 `qos-app` and the v0.5 oncology pipeline.
+- k6 load profiles generated from a seed: the same seed gives the same load in every arm.
+- MACON agents as pods, one per domain plus a monitor-only agent per cloud node, with least-privilege ServiceAccounts; Contract Net over XMPP to borrow nodes of other domains. Policies are hot-swappable: `passive`, `reactive`, `proactive` (decision tree, `ml/`), and the older ones in `agent/policies/legacy/`. See [`agent/README.md`](agent/README.md).
+- `macon report`: QoS levels, migrations, cost by tier, and every pair of arms compared seed by seed (exact Wilcoxon). Published result and figures: [`docs/results/ub-4arms/`](docs/results/ub-4arms/).
 - Inter-node latency probe (TCP connect time between nodes, about one round trip).
-- Grafana dashboards as code: `Continuum / Nodes`, `Continuum / QoS app` (with the agent's placement, policy and migrations), `Continuum / Network`.
+- Grafana dashboards as code: `Continuum / Scenario run`, `MAS (multi-agent)`, `Nodes`, `Network`, `QoS app`, `onco-pipeline`; agent events with a plain-language sentence through Alloy and Loki.
 - `make verify`: checks the three layers (35 checks for the 7-node topology) and compares the measured median latency of every link with its design value.
 - Reproducible versions: images pinned by digest, exact Python dependencies.
 
@@ -111,12 +133,12 @@ Nodes are identified by labels, not by container names.
 
 - The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
 - All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
-- All nodes of a tier share one profile, and the same-tier link values are assumptions.
-- Application QoS is measured on the server side and does not include network latency.
+- All nodes of a tier share one profile, and the same-tier link values are assumptions; node and link profiles are set in `infra/variables.tf`, not in the scenario (planned for v0.8.0).
+- Application QoS is measured at the entry service and does not include the client's network.
 - The latency probe measures TCP connect time: the median is the link latency; lost packets only show up in the tail (p99) and in the failure counter.
+- The netem rules live in the node containers' network namespaces and are lost when Docker or the host restarts: re-apply them with `make netem-reapply`.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
-- One application with one replica: the whole application moves, and a migration recreates the pod (no live migration).
-- The agent's target rules are simple (`sibling`, `parent` or a fixed node); a general selection by hierarchy, link latency and free CPU is planned.
+- A migration recreates the pod (no live migration); an agent manages one application and moves one component at a time.
 - One load generator (k6 on the control plane).
 
 ## 1. Prerequisites
@@ -131,6 +153,7 @@ You need all of the following **before** running any `make` target.
 | kubectl | talk to the cluster | `kubectl version --client` |
 | Terraform 1.5+ | creates the plane under test | `terraform version` |
 | make, git, curl | automation and scripts | `make --version` |
+| Python 3.10+ with PyYAML | the `macon` CLI (`pip install -r macon/requirements.txt`) | `python3 -c 'import yaml'` |
 | GitHub CLI (optional) | only to publish the repo | `gh --version` |
 
 Resources: about 4 CPU cores and 6 GB of free RAM are recommended. Free host ports: `3000`, `4317`, `4318`, `5222`, `5280`, `9090`, plus the k3d API port.
@@ -172,10 +195,12 @@ make preflight
 cp .env.example .env     # edit: change every "change-me" secret
 make up                  # ejabberd, otel-collector, prometheus, grafana + XMPP accounts
 make cluster-up          # Terraform: k3d cluster (edge/fog/cloud), limits, latency, OTel agents
-make apps-up            # QoS app + agent ServiceAccount and kubeconfig (needs the cluster)
+make apps-up            # v0.3 QoS app + agent ServiceAccount (needs the cluster)
 make verify             # end-to-end checks (35 for 7 nodes)
-make load-run           # one k6 load ramp, streams the log (~2.5 min)
-make agent-up           # MACON agent (section 4)
+
+python3 -m macon up  scenarios/e2e-ubench.yaml    # µBench app + agents of a scenario (section 4)
+python3 -m macon run scenarios/e2e-ubench.yaml    # its arms x seeds -> results/
+python3 -m macon report scenarios/e2e-ubench.yaml
 ```
 
 | Service | URL |
@@ -192,7 +217,8 @@ Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. 
 See [`docs/persistence.md`](docs/persistence.md). In short:
 
 - **In git**: all configs and Grafana dashboards (`management/grafana/dashboards/*.json`).
-- **`./results/<run-id>/`**: experiment output. Keep it, it is the most important data.
+- **`./results/<run-id>/`**: experiment output. Keep it, it is the most important data (git-ignored).
+- **`docs/results/<scenario>/`**: published results (report, per-run data, figures), in git.
 - **Docker volumes** (survive `make down`): `prometheus-data`, `ejabberd-db`, `grafana-data`, `agent-data`.
 - **Ephemeral**: the OTel collector, the k3d cluster and its pods.
 
@@ -203,14 +229,45 @@ make snapshot RUN=exp001   # Prometheus snapshot + git SHA into results/exp001
 make backup                # tar.gz of all volumes into ./backups/
 ```
 
-## 4. MACON agent and experiments
+## 4. MACON agents and experiments
 
-The agent lives in `agent/` and is documented in [`agent/README.md`](agent/README.md) (MAPE-K loop, how to write a policy, events, environment). Its XMPP account is `XMPP_AGENTS` in `.env`; its Kubernetes access is the `macon-agent` ServiceAccount created by `make apps-up`.
+The agent lives in `agent/` and is documented in [`agent/README.md`](agent/README.md) (MAPE-K loop, how to write a policy, Contract Net, events, environment). Experiments are described by scenarios ([`docs/scenario.md`](docs/scenario.md)); the earlier compose-based setups (v0.4-v0.6) are kept below to reproduce their results.
 
-### Running an experiment
+### Scenarios, agents as pods and the 4-arm comparison (v0.7.0)
+
+One scenario file describes the topology, the domains, the applications with their QoS and load, the agents' policy and the experiment (arms x seeds). The `macon` CLI builds everything from it and runs the experiment ([`docs/scenario.md`](docs/scenario.md)):
 
 ```bash
-make experiment RUN=c2-thr-parent POLICY=threshold PARAMS='{"target": "parent"}' \
+python3 -m macon topology scenarios/ub-4arms.yaml   # preview nodes, domains, links (applies nothing)
+python3 -m macon up       scenarios/ub-4arms.yaml   # cluster (if it differs) + apps + agents
+python3 -m macon run      scenarios/ub-4arms.yaml   # every arm x seed -> results/<scenario>-<arm>-s<seed>/
+python3 -m macon report   scenarios/ub-4arms.yaml   # per-run QoS, migrations, cost; arms paired by seed (Wilcoxon)
+```
+
+Agents run as pods (namespace `macon-agents`), one per domain plus a monitor-only agent per cloud node, and coordinate with Contract Net over XMPP. The general application is a µBench-style service graph (`apps/ubench/`); every app exposes the same QoS gauge `app_qos` (0-1). The proactive policy (`agent/policies/proactive.py`) migrates when a decision tree (`ml/`, trained on runs without agents) predicts a QoS breach within 30 s.
+
+Result (`scenarios/ub-4arms.yaml`, seeds 11-20 unseen by the model, n = 10 per arm; median, paired exact Wilcoxon; details and figures in [`docs/results/ub-4arms/`](docs/results/ub-4arms/)):
+
+| Arm | Mean QoS | Time QoS < 0.8 | Migrations | Cost |
+|---|---|---|---|---|
+| No agent | 0.579 | 358 s | 0 | 631 |
+| Cloud (static) | 0.992 | 0 s | 0 | 1788 |
+| Reactive | 0.858 | 152 s | 6 | 1016 |
+| Proactive | **0.954** | **40 s** | 6 | 1097 |
+
+The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) and reaches 96 % of the static-cloud QoS at 39 % less cost. The host slept for 5 min during one reactive run (seed 12); without that seed (n = 9, as `macon report` does by default since it detects stalls) the conclusions hold and the proactive agent's extra cost, +8 %, is consistent (9/9 seeds, p = 0.004).
+
+![QoS per run, paired by seed (seed 12 excluded: host sleep)](docs/results/ub-4arms/figures-excl-s12/fig1_qos_paired.png)
+
+### Earlier setups (v0.4.0-v0.6.0, agents in docker compose)
+
+Before scenarios, the agents ran as compose services of the management plane with a kubeconfig, and the experiments were driven by `make` targets. They use the `legacy/` policies.
+
+
+#### Single agent and `make experiment` (v0.4.0)
+
+```bash
+make experiment RUN=c2-thr-parent POLICY=legacy/threshold PARAMS='{"target": "parent"}' \
                 PROFILE=onoff-long SEEDS="1 2 3 4 5" ALIGN_MIN=15
 ```
 
@@ -244,7 +301,7 @@ make experiments-table                            # every run -> results/summary
 make compare A=c2-passive B=c2-thr-parent         # paired figure + exact Wilcoxon test
 ```
 
-### Example result
+#### Example result
 
 Passive (never migrates) against `threshold` with target `parent` (edge-1 -> fog-1 and back), profile `onoff-long`, seeds 1-5, paired:
 
@@ -257,7 +314,7 @@ Passive (never migrates) against `threshold` with target `parent` (edge-1 -> fog
 
 Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a proactive policy (v0.7.0).
 
-### Oncology imaging pipeline (v0.5.0)
+#### Oncology imaging pipeline (v0.5.0)
 
 A more realistic application in `apps/onco-pipeline` (design in [`apps/onco-pipeline/DESIGN.md`](apps/onco-pipeline/DESIGN.md)): a scanner on edge-1 sends imaging studies over MQTT through ingest, assembler, analysis, triage and archive. `analysis` is stateful and migrable; the rest stay put. The pipeline publishes its own QoS, `onco_app_qos` (0-1), which the agent reads together with the node metrics.
 
@@ -266,9 +323,9 @@ scripts/onco-up.sh                                   # build, import and (re)dep
 PROFILE=onoff-long SEED=1 RUN=<run> scripts/onco-load.sh   # one load run (scanner Job)
 ```
 
-The agent runs with `agent/app-onco.conf`, `agent/metrics-onco.conf` and the `qos_threshold` policy: it acts when the application QoS stays under 0.8, picks the slowest migrable component, and moves it to the node with the most free CPU and acceptable latency. Per-run collection, figures and the paired comparison: `scripts/onco-collect.py`, `scripts/plot-onco.py`, `scripts/onco-compare-n.py`; raw series per run: `scripts/prom-export-runs.py`. `tools/results-viewer/` opens a Prometheus snapshot with Grafana offline (dashboard `Continuum / Onco`).
+The agent runs with `agent/app-onco.conf`, `agent/metrics-onco.conf` and the `legacy/qos_threshold` policy: it acts when the application QoS stays under 0.8, picks the slowest migrable component, and moves it to the node with the most free CPU and acceptable latency. Per-run collection, figures and the paired comparison: `scripts/onco-collect.py`, `scripts/plot-onco.py`, `scripts/onco-compare-n.py`; raw series per run: `scripts/prom-export-runs.py`. `tools/results-viewer/` opens a Prometheus snapshot with Grafana offline (dashboard `Continuum / Onco`).
 
-Result, no agent against `qos_threshold`, profile `onoff-long`, seeds 1-10, paired (exact Wilcoxon, two-sided):
+Result, no agent against `legacy/qos_threshold`, profile `onoff-long`, seeds 1-10, paired (exact Wilcoxon, two-sided):
 
 | | No agent | qos_threshold | p |
 |---|---|---|---|
@@ -278,7 +335,7 @@ Result, no agent against `qos_threshold`, profile `onoff-long`, seeds 1-10, pair
 
 The agent was better in 9 of 10 seeds, with 3.5 migrations per run (24 MiB of state moved, 3.2 s until ready) and no study lost.
 
-### Multi-agent coordination (v0.6.0)
+#### Multi-agent coordination (v0.6.0)
 
 Two hospitals share the continuum, each with its own pipeline and its own agent; cloud-1 is shared and has a monitor-only agent:
 
@@ -288,12 +345,12 @@ Two hospitals share the continuum, each with its own pipeline and its own agent;
 | Hospital B | `hosp-b` | fog-2, edge-3, edge-4 | `agent-b` |
 | Cloud | - | cloud-1 | `agent-cloud` (no app; only answers requests) |
 
-An agent first looks for a node in its own site. If none fits, it negotiates with the others using FIPA Contract Net over XMPP (`agent/cnp.py`, policy `qos_cnp`; protocol in [`agent/README.md`](agent/README.md)): it asks for a node, the peers offer one or refuse, it accepts the best offer, moves the component and confirms; the host keeps the node reserved until the component leaves. The negotiation runs in the Plan phase of the requester's MAPE loop; answering requests is a separate behaviour.
+An agent first looks for a node in its own site. If none fits, it negotiates with the others using FIPA Contract Net over XMPP (`agent/cnp.py`, policy `legacy/qos_cnp`; protocol in [`agent/README.md`](agent/README.md)): it asks for a node, the peers offer one or refuse, it accepts the best offer, moves the component and confirms; the host keeps the node reserved until the component leaves. The negotiation runs in the Plan phase of the requester's MAPE loop; answering requests is a separate behaviour.
 
 ```bash
 SITE=a scripts/onco-up.sh; SITE=b ANALYSIS_CPU_S=6 scripts/onco-up.sh
 kubectl apply -f k8s/apps/hosp-a-services.yaml     # other services of hospital A on fog-1
-MAS_COORD=1 CNP_MIN_FIT=0.5 make mas-up RUN=mas001 POLICY=qos_cnp
+MAS_COORD=1 CNP_MIN_FIT=0.5 make mas-up RUN=mas001 POLICY=legacy/qos_cnp
 SITE=b PROFILE=onoff-long SEED=1 RUN=mas001-b scripts/onco-load.sh &
 SITE=a PROFILE=onoff-long SEED=1 RUN=mas001-a scripts/onco-load.sh
 make mas-stop
@@ -301,33 +358,7 @@ make mas-stop
 
 Grafana dashboard `Continuum / MAS (multi-agent)`: a table of migrations (what moved, from where to where, and why), a table of the messages between agents (who said what to whom), message and negotiation counts, QoS per hospital, node CPU and placement. The agents' events (`results/*/events.jsonl`) reach it through Grafana Alloy and Loki, with a plain-language sentence for each one (`agent/narrate.py`).
 
-In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml` (generated from a scenario in v0.7.0).
-
-### Scenarios and the 4-arm comparison (v0.7.0)
-
-One scenario file describes the topology, the domains, the applications with their QoS and load, the agents' policy and the experiment (arms x seeds). The `macon` CLI builds everything from it and runs the experiment ([`docs/scenario.md`](docs/scenario.md)):
-
-```bash
-python3 -m macon topology scenarios/ub-4arms.yaml   # preview nodes, domains, links (applies nothing)
-python3 -m macon up       scenarios/ub-4arms.yaml   # cluster (if it differs) + apps + agents
-python3 -m macon run      scenarios/ub-4arms.yaml   # every arm x seed -> results/<scenario>-<arm>-s<seed>/
-python3 -m macon report   scenarios/ub-4arms.yaml   # per-run QoS, migrations, cost; arms paired by seed (Wilcoxon)
-```
-
-Agents run as pods (namespace `macon-agents`), one per domain plus a monitor-only agent per cloud node, and coordinate with Contract Net over XMPP. The general application is a µBench-style service graph (`apps/ubench/`); every app exposes the same QoS gauge `app_qos` (0-1). The proactive policy (`agent/policies/proactive.py`) migrates when a decision tree (`ml/`, trained on runs without agents) predicts a QoS breach within 30 s.
-
-Result (`scenarios/ub-4arms.yaml`, seeds 11-20 unseen by the model, n = 10 per arm; median, paired exact Wilcoxon; details and figures in [`docs/results/ub-4arms/`](docs/results/ub-4arms/)):
-
-| Arm | Mean QoS | Time QoS < 0.8 | Migrations | Cost |
-|---|---|---|---|---|
-| No agent | 0.579 | 358 s | 0 | 631 |
-| Cloud (static) | 0.992 | 0 s | 0 | 1788 |
-| Reactive | 0.858 | 152 s | 6 | 1016 |
-| Proactive | **0.954** | **40 s** | 6 | 1097 |
-
-The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) and reaches 96 % of the static-cloud QoS at 39 % less cost. The host slept for 5 min during one reactive run (seed 12); without that seed (n = 9, as `macon report` does by default since it detects stalls) the conclusions hold and the proactive agent's extra cost, +8 %, is consistent (9/9 seeds, p = 0.004).
-
-![QoS per run, paired by seed (seed 12 excluded: host sleep)](docs/results/ub-4arms/figures-excl-s12/fig1_qos_paired.png)
+In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml`. Both are solved in v0.7.0 (agents as pods, generated from a scenario).
 
 ## 5. Troubleshooting
 
@@ -338,6 +369,8 @@ The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s le
 | `k3d: command not found` | Install k3d (section 1) |
 | `port is already allocated` | Another process uses that port; stop it or edit the port mapping in `compose.yaml` |
 | No metrics from the cluster in Prometheus | Check `kubectl -n observability logs ds/otel-agent-edge-1`; pods reach the host through `host.k3d.internal:4317` |
+| Measured link latency far below the design, `make verify` latency FAIL | The netem rules were lost (Docker or host restart): `make netem-reapply` |
+| `macon report` drops a seed ("testbed stalled") | The host slept or froze during that run (e.g. a laptop on battery): disable sleep during long experiments and run that seed again |
 | ejabberd unhealthy | `docker compose logs ejabberd`; the XMPP domain in `management/ejabberd/ejabberd.yml` must match `XMPP_DOMAIN` |
 
 ## Security note

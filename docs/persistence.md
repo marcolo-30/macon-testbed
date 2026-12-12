@@ -5,6 +5,7 @@
 | Configs (compose, ejabberd, otel, prometheus, k8s) | git | Yes | repo |
 | Grafana dashboards | `management/grafana/dashboards/*.json` | Yes | repo (export from the UI) |
 | Experiment results (agent decisions, CSV/JSONL, final metrics) | `./results/<run-id>/` | Yes, critical | bind mount + `make snapshot` |
+| Published results (report, per-run data, figures) | `docs/results/<scenario>/` | Yes | repo |
 | Raw metrics (TSDB) | `prometheus-data` volume | Yes | volume + snapshot per run |
 | XMPP accounts | `ejabberd-db` volume | Optional | can be recreated with `make bootstrap` |
 | Agent internal state | `agent-data` volume | Depends on your code | volume |

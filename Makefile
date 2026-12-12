@@ -50,7 +50,7 @@ cluster-down:  ## Destroy the plane under test
 bootstrap:     ## Create XMPP accounts (idempotent)
 	./scripts/bootstrap.sh
 
-##@ MACON agent
+##@ MACON agent in docker compose (v0.4 setup; scenarios run agents as pods: see Scenarios)
 agent: agent-up
 
 agent-up:      ## Build and start the MACON agent (needs make apps-up: it writes the agent kubeconfig)
@@ -63,7 +63,7 @@ agent-logs:    ## Follow the agent log (Ctrl+C stops the log, not the agent)
 agent-stop:    ## Stop the agent (the rest of the stack keeps running)
 	docker compose --profile agent stop agent
 
-##@ MAS: two independent agents (sites hosp-a, hosp-b; needs both sites deployed)
+##@ MAS in docker compose (v0.6 setup: sites hosp-a, hosp-b; needs both sites deployed)
 mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=legacy/qos_threshold] [PARAMS='{...}']
 	./scripts/mas-agents.sh
 
@@ -178,9 +178,13 @@ scenario-down: scenario-check  ## Remove the scenario's agents and apps (ARGS='-
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
+.PHONY: netem-reapply
+netem-reapply: ## Re-apply the per-link latency (lost when Docker or the host restarts); applies only if the plan touches netem alone
+	@./scripts/netem-reapply.sh
+
 .PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot compare
 
-##@ Experiments
+##@ Experiments with make (v0.4-v0.5 setups; scenarios use macon run / macon report)
 experiment:    ## Full runs: make experiment RUN=cmp POLICY=legacy/threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
 	@./scripts/experiment-run.sh
 
@@ -206,7 +210,7 @@ compare:       ## Paired comparison of two experiments (same seeds) -> results/c
 
 .PHONY: ml-dataset ml-train ml-test ml-simulate ml-placement
 
-##@ Proactive policy (v0.8): breach predictor (per application: name the runs, metrics and component)
+##@ Proactive policy (v0.7): breach predictor (per application: name the runs, metrics and component)
 ML_H ?= 30
 ml-dataset:    ## Dataset from saved runs -> results/ml/<ML_NAME>.csv: make ml-dataset ML_NAME=ub1-h30 ML_RUNS='e2e-ubench-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=logic [ML_H=30]
 	@[ -n "$(ML_NAME)" ] && [ -n "$(ML_RUNS)" ] && [ -n "$(ML_METRICS)" ] && [ -n "$(ML_COMPONENT)" ] || { echo "set ML_NAME, ML_RUNS, ML_METRICS and ML_COMPONENT"; exit 1; }
