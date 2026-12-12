@@ -17,7 +17,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 
 ## Project status
 
-**Current version:** `v0.6.0` (2026-12-01)
+**Current version:** `v0.7.0` (2026-12-12)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -28,7 +28,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.4.0` | MACON agent (MAPE-K, hot-swappable policies, migration by nodeSelector), reproducible experiments (`make experiment`, load profiles with seeds, cost J, figures, paired comparison) | Done |
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
-| `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | In progress |
+| `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
 | `v0.8.0` | Proactive policy (trend and decision tree) compared with no agent and the reactive agent | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
@@ -326,7 +326,7 @@ Result (`scenarios/ub-4arms.yaml`, seeds 11-20 unseen by the model, n = 10 per a
 
 The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) and reaches 96 % of the static-cloud QoS at 39 % less cost. The host slept for 5 min during one reactive run (seed 12); without that seed (n = 9, as `macon report` does by default since it detects stalls) the conclusions hold and the proactive agent's extra cost, +8 %, is consistent (9/9 seeds, p = 0.004).
 
-![QoS per run, paired by seed](docs/results/ub-4arms/figures/fig1_qos_paired.png)
+![QoS per run, paired by seed (seed 12 excluded: host sleep)](docs/results/ub-4arms/figures-excl-s12/fig1_qos_paired.png)
 
 ## 5. Troubleshooting
 
