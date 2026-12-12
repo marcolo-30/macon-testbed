@@ -1,0 +1,25 @@
+# v0.8 bring your own app: the SDK example apps/examples/hello (type container,
+# no Python plug-in) in domain d1; no agents vs reactive, one seed.
+name: byoa-hello
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: hello
+    type: container
+    domain: d1
+    spec: apps/examples/hello.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: ramp-burst, seed: 1}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1]
