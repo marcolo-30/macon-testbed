@@ -51,9 +51,9 @@ in the [guide index](README.md#how-long-it-takes-and-what-it-needs).
 - `make stack-up` with 7 nodes: 8-10 minutes (longer the first time, while
   images download).
 - `make verify`: a few minutes.
-- One run (one arm, one seed) of `byoa-hello`: about 15 minutes.
-  `macon run scenarios/byoa-hello.yaml` has 2 runs: about 30 minutes.
-- A full comparison like `ub-4arms` (40 runs): about 10 hours, best overnight.
+- One run (one arm, one seed) of `byoa-hello`: about 13 minutes (measured).
+  `macon run scenarios/byoa-hello.yaml` has 2 runs: about 25 minutes.
+- A full comparison like `ub-4arms` (40 runs): about 9 hours, best overnight.
 
 `python3 -m macon run <scenario> --dry-run` prints the steps without running
 them.

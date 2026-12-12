@@ -92,11 +92,11 @@ Tips:
 |---|---|
 | Installing the tools ([01-install.md](01-install.md)) | 30-60 min, once |
 | `make stack-up` with 7 nodes | 8-10 min (longer the first time, while images download) |
-| `make verify` | 2-5 min (it waits for metrics and latency samples) |
+| `make verify` | about 2 min (it waits for metrics and latency samples) |
 | `macon up` the first time (builds the images of the app and the agent) | a few minutes |
-| One run of `byoa-hello` (one arm, one seed, `ramp-burst` load) | about 15 min |
-| `macon run scenarios/byoa-hello.yaml` (2 arms x 1 seed) | about 30 min |
-| A full comparison like `ub-4arms` (4 arms x 10 seeds = 40 runs) | about 10 hours |
+| One run of `byoa-hello` (one arm, one seed, `ramp-burst` load) | about 13 min (measured) |
+| `macon run scenarios/byoa-hello.yaml` (2 arms x 1 seed) | about 25 min |
+| A full comparison like `ub-4arms` (4 arms x 10 seeds = 40 runs) | about 9 hours |
 
 Resources:
 

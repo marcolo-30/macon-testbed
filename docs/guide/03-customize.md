@@ -392,12 +392,8 @@ The agent of that domain manages all of them, one migration at a time.
 >   `make load-profiles` or `ls loadgen/profiles/`.
 > - `qos.kind: must be 'simple', 'graded' or 'composite'`, `the latency term
 >   needs slo_ms`: fix the `qos` block.
-> - **`macon validate` does not open the `spec` file.** A wrong path or a bad
->   graph only shows up at `macon up`. To check it offline:
->   ```bash
->   python3 -c "from macon.apps import ubench; ubench.load_graph('apps/ubench/examples/chain-3.yaml'); print('ok')"
->   python3 -c "from macon.apps import container; container.load_spec('apps/examples/hello.yaml'); print('ok')"
->   ```
+> - `<scenario>: app <name>: cannot read container spec ...` (or a graph error):
+>   `macon validate` also opens each app's `spec` file; fix the path or the spec it names.
 
 ### 1.6 Agents
 

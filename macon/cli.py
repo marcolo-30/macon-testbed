@@ -115,6 +115,15 @@ def cmd_report(sc, args):
 
 
 def cmd_validate(sc, args):
+    from macon import plugins
+    for app in sc["apps"]:                       # the app's spec too (graph / components), offline
+        mod = plugins.app_module(app["type"], lambda *_: None)
+        if mod is not None and hasattr(mod, "agent_conf"):
+            try:
+                mod.agent_conf(app, sc)
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                print(f"{sc['name']}: app {app['name']}: {e}", file=sys.stderr)
+                return 1
     print(f"{sc['name']}: valid")
     if not args.live:
         return 0
