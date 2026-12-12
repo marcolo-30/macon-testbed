@@ -50,7 +50,11 @@ class Kube:
         return self.run(["get", "nodes", "-o", "name"], check=False).returncode == 0
 
     def live_nodes(self):
-        """{k3d node name: {"name", "tier", "parent"}} of the workers (continuum/* labels)."""
+        """{k3d node name: {"name", "tier", "parent", "profile"[, "cpus", "memory_mb"]}} of the workers.
+
+        Labels from continuum/*; cpus / memory_mb from the container limits (docker
+        inspect, read-only), left out when Docker cannot be asked.
+        """
         items = json.loads(self.run(["get", "nodes", "-o", "json"]).stdout)["items"]
         out = {}
         for it in items:
@@ -59,7 +63,16 @@ class Kube:
                 continue
             lab = it["metadata"].get("labels", {})
             out[name] = {"name": lab.get("continuum/name", "?"), "tier": lab.get("continuum/tier", "?"),
-                         "parent": lab.get("continuum/parent", "")}
+                         "parent": lab.get("continuum/parent", ""), "profile": lab.get("continuum/profile")}
+        if out:
+            p = subprocess.run(["docker", "inspect", "-f", "{{.Name}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}"]
+                               + sorted(out), capture_output=True, text=True)
+            for line in (p.stdout or "").splitlines() if p.returncode == 0 else []:
+                cname, nano, mem = line.lstrip("/").split()
+                if cname in out and int(nano) > 0 and int(mem) > 0:
+                    cpus = int(nano) / 1e9
+                    out[cname]["cpus"] = int(cpus) if cpus.is_integer() else cpus
+                    out[cname]["memory_mb"] = int(mem) // (1024 * 1024)
         return out
 
     def apply(self, docs):
