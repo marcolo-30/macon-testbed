@@ -1,0 +1,28 @@
+# fanout: the gateway calls three workers in parallel; a request is as slow as
+# the slowest worker. Workers are stateless and migrable.
+name: fanout
+entry: gateway
+qos:
+  kind: composite
+  terms:
+    - {metric: latency, slo_ms: 250, weight: 0.6}
+    - {metric: throughput, weight: 0.3}
+    - {metric: errors, weight: 0.1}
+defaults: {workers: 4, timeout_s: 30}
+services:
+  gateway:
+    job: {type: cpu, ms: 3}
+    mode: parallel
+    calls: [worker-1, worker-2, worker-3]
+  worker-1:
+    job: {type: cpu, ms: 15}
+    migrable: true
+    tiers: [edge, fog, cloud]
+  worker-2:
+    job: {type: cpu, ms: 25}
+    migrable: true
+    tiers: [edge, fog, cloud]
+  worker-3:
+    job: {type: cpu, ms: 40}
+    migrable: true
+    tiers: [fog, cloud]

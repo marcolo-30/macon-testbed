@@ -139,7 +139,7 @@ class QosCnpPolicy(unittest.TestCase):
         return agent
 
     def test_remote_when_site_is_full(self):
-        policy = load_policy("qos_cnp", self.fake_agent(["fog-1"], ["b@macon.local"]))
+        policy = load_policy("legacy/qos_cnp", self.fake_agent(["fog-1"], ["b@macon.local"]))
         target, scores = policy.pick_node("analysis", 1.5)          # demand 2.7 cores
         self.assertEqual(target, cnp.REMOTE)
         req = policy.cnp_request("analysis")
@@ -148,7 +148,7 @@ class QosCnpPolicy(unittest.TestCase):
         self.assertAlmostEqual(req["min_score"], scores["fog-1"] + 0.05)
 
     def test_local_when_site_fits(self):
-        policy = load_policy("qos_cnp", self.fake_agent(["fog-1", "cloud-1"], ["b@macon.local"]))
+        policy = load_policy("legacy/qos_cnp", self.fake_agent(["fog-1", "cloud-1"], ["b@macon.local"]))
         self.assertEqual(policy.pick_node("analysis", 1.5)[0], "cloud-1")
         # The same node, already promised to another agent, no longer fits.
         policy.agent.cnp.reservations.add("x", "cloud-1", 2.7, "b@macon.local", "analysis", 20,
@@ -156,10 +156,12 @@ class QosCnpPolicy(unittest.TestCase):
         self.assertEqual(policy.pick_node("analysis", 1.5)[0], cnp.REMOTE)
 
     def test_can_offer(self):
-        policy = load_policy("qos_cnp", self.fake_agent(["fog-1"], ["b@macon.local"]))
+        policy = load_policy("legacy/qos_cnp", self.fake_agent(["fog-1"], ["b@macon.local"]))
         policy.home = {"analysis": "fog-1"}
         self.assertTrue(policy.can_offer("fog-1"))
-        policy.agent.placement["analysis"] = "cloud-1"               # away: keep home free
+        policy.agent.placement["analysis"] = "cloud-1"               # away: lend home (default)
+        self.assertTrue(policy.can_offer("fog-1"))
+        policy.params = {"lend_home": False}                         # away: keep home free
         self.assertFalse(policy.can_offer("fog-1"))
 
 

@@ -1,4 +1,5 @@
-// Alloy: ships the MACON agents' events (results/<run>/events.jsonl) to Loki.
+// Alloy: ships the MACON agents' events to Loki: results/<run>/events.jsonl (compose
+// agents) and results/<run>/agent-<name>/events.jsonl (agents as pods, see below).
 // Labels: run_id, kind, agent (a, b, cloud: suffix of the MAS run_id) and run
 // (run_id without that suffix, the same for the three agents of one MAS run).
 // The event time (field "t") is the log timestamp, so old runs land at their time.
@@ -27,6 +28,45 @@ loki.process "events" {
   }
   stage.labels {
     values = { run_id = "", kind = "", agent = "", run = "agent_run" }
+  }
+  stage.static_labels {
+    values = { job = "macon-events" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+// Runs of `macon run` (agents as pods): results/<run>/agent-<name>/events.jsonl,
+// collected after each run. agent = the directory name, run = run_id (one per run).
+local.file_match "pod_events" {
+  path_targets = [{"__path__" = "/results/*/agent-*/events.jsonl"}]
+  sync_period  = "10s"
+}
+
+discovery.relabel "pod_events" {
+  targets = local.file_match.pod_events.targets
+  rule {
+    source_labels = ["__path__"]
+    regex         = "/results/[^/]+/agent-([^/]+)/events.jsonl"
+    target_label  = "agent"
+  }
+}
+
+loki.source.file "pod_events" {
+  targets       = discovery.relabel.pod_events.output
+  forward_to    = [loki.process.pod_events.receiver]
+  tail_from_end = false
+}
+
+loki.process "pod_events" {
+  stage.json {
+    expressions = { t = "t", run_id = "run_id", kind = "kind" }
+  }
+  stage.timestamp {
+    source = "t"
+    format = "RFC3339Nano"
+  }
+  stage.labels {
+    values = { run_id = "", kind = "", run = "run_id" }
   }
   stage.static_labels {
     values = { job = "macon-events" }

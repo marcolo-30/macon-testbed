@@ -1,0 +1,2 @@
+# Scenario CLI (python3 -m macon). Version from: pip index versions pyyaml
+PyYAML==6.0.4

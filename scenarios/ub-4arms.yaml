@@ -1,0 +1,30 @@
+# Main comparison (v0.7): the same app and load managed four ways, paired by seed.
+#   none: logic stays on edge-1 (floor); cloud: migrable components on cloud-1, no agents (ceiling);
+#   reactive: acts after QoS < 0.8; proactive: ubench tree (ub-data seeds 1-10), P >= 0.7.
+# Seeds 11-20 were never seen by the model; the arm order rotates per seed (macon run).
+# Same setup as dash-check6/7: graded QoS, ramp-burst, return home by rule in every quiet period.
+name: ub-4arms
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: ub1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: graded, slo_ms: 300, tau_ms: 1000}
+    load: {profile: ramp-burst, seed: 1, scale: 1.0}
+agents:
+  policy: reactive
+  params: {return: rule}
+  arm_params:
+    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+  cloud_agent: true
+arms: [none, cloud, reactive, proactive]
+seeds: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]

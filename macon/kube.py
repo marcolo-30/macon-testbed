@@ -1,0 +1,130 @@
+"""Thin kubectl wrapper. Every cluster change of the CLI goes through Kube.
+
+KUBECONFIG defaults to the testbed's generated kubeconfig; an exported
+KUBECONFIG wins (handy from a git worktree). The file is passed by path only,
+its content is never read or printed.
+"""
+import json
+import os
+import subprocess
+import time
+
+import yaml
+
+from macon.topology import REPO
+
+DEFAULT_KUBECONFIG = REPO / "infra" / ".generated" / "kubeconfig-continuum.yaml"
+
+
+def kubeconfig():
+    return os.environ.get("KUBECONFIG") or str(DEFAULT_KUBECONFIG)
+
+
+def docs_of(texts):
+    """Parse YAML documents (list of strings, each one or more docs) into dicts."""
+    out = []
+    for t in texts:
+        out += [d for d in yaml.safe_load_all(t) if d]
+    return out
+
+
+def describe(doc):
+    meta = doc.get("metadata", {})
+    ns = meta.get("namespace")
+    return f"{doc.get('kind')}/{meta.get('name')}" + (f" -n {ns}" if ns else "")
+
+
+class Kube:
+    def __init__(self, dry_run=False, log=print):
+        self.dry_run = dry_run
+        self.log = log
+
+    def run(self, args, input=None, check=True, capture=True):
+        cmd = ["kubectl", "--kubeconfig", kubeconfig()] + list(args)
+        p = subprocess.run(cmd, input=input, text=True, capture_output=capture)
+        if check and p.returncode != 0:
+            raise RuntimeError(f"kubectl {' '.join(args[:3])} failed: {(p.stderr or '').strip()}")
+        return p
+
+    def reachable(self):
+        return self.run(["get", "nodes", "-o", "name"], check=False).returncode == 0
+
+    def live_nodes(self):
+        """{k3d node name: {"name", "tier", "parent"}} of the workers (continuum/* labels)."""
+        items = json.loads(self.run(["get", "nodes", "-o", "json"]).stdout)["items"]
+        out = {}
+        for it in items:
+            name = it["metadata"]["name"]
+            if "-agent-" not in name:
+                continue
+            lab = it["metadata"].get("labels", {})
+            out[name] = {"name": lab.get("continuum/name", "?"), "tier": lab.get("continuum/tier", "?"),
+                         "parent": lab.get("continuum/parent", "")}
+        return out
+
+    def apply(self, docs):
+        """kubectl apply -f - (documents as dicts). Dry run: client-side only."""
+        if not docs:
+            return
+        for d in docs:
+            self.log(f"    apply {describe(d)}")
+        args = ["apply", "-f", "-"] + (["--dry-run=client"] if self.dry_run else [])
+        self.run(args, input=yaml.safe_dump_all(docs, sort_keys=False))
+
+    def delete(self, docs, wait=True):
+        if not docs:
+            return
+        for d in docs:
+            self.log(f"    delete {describe(d)}")
+        if self.dry_run:
+            return
+        self.run(["delete", "-f", "-", "--ignore-not-found", f"--wait={'true' if wait else 'false'}"],
+                 input=yaml.safe_dump_all(docs, sort_keys=False))
+
+    def ensure_namespace(self, ns, labels=None):
+        doc = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": labels or {}}}
+        self.apply([doc])
+
+    def delete_namespace(self, ns):
+        self.log(f"    delete Namespace/{ns}")
+        if not self.dry_run:
+            self.run(["delete", "namespace", ns, "--ignore-not-found", "--wait=true"])
+
+    def rollout_restart(self, ns, deploy, timeout_s=300):
+        if self.dry_run:
+            self.log(f"    rollout restart deploy/{deploy} -n {ns}")
+            return
+        self.run(["-n", ns, "rollout", "restart", f"deploy/{deploy}"])
+        self.rollout_status(ns, deploy, timeout_s)
+
+    def rollout_status(self, ns, deploy, timeout_s=300):
+        if not self.dry_run:
+            self.run(["-n", ns, "rollout", "status", f"deploy/{deploy}", f"--timeout={timeout_s}s"])
+
+    def job_state(self, ns, name):
+        """'complete', 'failed', 'running' or 'missing'."""
+        p = self.run(["-n", ns, "get", "job", name, "-o", "json"], check=False)
+        if p.returncode != 0:
+            return "missing"
+        conds = json.loads(p.stdout).get("status", {}).get("conditions", [])
+        for c in conds:
+            if c.get("status") == "True" and c.get("type") in ("Complete", "SuccessCriteriaMet"):
+                return "complete"
+            if c.get("status") == "True" and c.get("type") in ("Failed", "FailureTarget"):
+                return "failed"
+        return "running"
+
+    def wait_jobs(self, jobs, timeout_s, poll_s=10):
+        """Wait until every (ns, name) Job is complete or failed. Returns {job: state}."""
+        if self.dry_run or not jobs:
+            return {f"{ns}/{n}": "dry-run" for ns, n in jobs}
+        deadline = time.monotonic() + timeout_s
+        while True:
+            states = {f"{ns}/{n}": self.job_state(ns, n) for ns, n in jobs}
+            if all(s != "running" for s in states.values()) or time.monotonic() > deadline:
+                return states
+            time.sleep(poll_s)
+
+    def logs(self, ns, target):
+        p = self.run(["-n", ns, "logs", target, "--all-containers", "--tail=-1"], check=False)
+        return p.stdout if p.returncode == 0 else f"(no logs: {(p.stderr or '').strip()})\n"

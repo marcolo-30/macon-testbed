@@ -1,0 +1,25 @@
+# Quick look at what Grafana shows for one run: one ubench chain (gateway -> logic
+# -> store) in domain d1, agents as pods (d1, d2, cloud-1), reactive arm, one seed.
+name: dash-check2
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: ub1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff, seed: 1, scale: 1.3}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [reactive]
+seeds: [1]

@@ -64,7 +64,7 @@ agent-stop:    ## Stop the agent (the rest of the stack keeps running)
 	docker compose --profile agent stop agent
 
 ##@ MAS: two independent agents (sites hosp-a, hosp-b; needs both sites deployed)
-mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=qos_threshold] [PARAMS='{...}']
+mas-prepare:   ## RBAC, kubeconfigs, XMPP accounts and policy-a/b.conf: make mas-prepare [POLICY=legacy/qos_threshold] [PARAMS='{...}']
 	./scripts/mas-agents.sh
 
 mas-up: mas-prepare  ## Start agent-a and agent-b: make mas-up [RUN=mas001] (events in results/<RUN>-a, -b)
@@ -155,6 +155,24 @@ topology:      ## Preview the nodes and links that cluster-up would create (appl
 	@terraform -chdir=infra init -input=false >/dev/null
 	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
 
+.PHONY: scenario-check scenario-topology scenario-up scenario-run scenario-down
+
+##@ Scenarios (one YAML file: topology, domains, apps, agents, arms; docs/scenario.md)
+scenario-check:
+	@[ -n "$(SCENARIO)" ] || { echo "Set SCENARIO=scenarios/<name>.yaml"; exit 2; }
+
+scenario-topology: scenario-check  ## Preview nodes, domains, links, RAM: make scenario-topology SCENARIO=scenarios/example.yaml
+	@python3 -m macon topology $(SCENARIO)
+
+scenario-up: scenario-check  ## Cluster (only if it differs; ARGS=--yes to change it) + apps + agents
+	python3 -m macon up $(SCENARIO) $(ARGS)
+
+scenario-run: scenario-check  ## Every arm x seed -> results/<scenario>-<arm>-s<seed>/ [ARGS=--allow-dirty]
+	python3 -m macon run $(SCENARIO) $(ARGS)
+
+scenario-down: scenario-check  ## Remove the scenario's agents and apps (ARGS='--cluster --yes' also destroys the cluster)
+	python3 -m macon down $(SCENARIO) $(ARGS)
+
 .PHONY: verify
 
 verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to create them)
@@ -163,13 +181,13 @@ verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to c
 .PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot compare
 
 ##@ Experiments
-experiment:    ## Full runs: make experiment RUN=cmp POLICY=threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
+experiment:    ## Full runs: make experiment RUN=cmp POLICY=legacy/threshold PARAMS='{...}' PROFILE=onoff SEEDS="1 2 3" [REPEAT=2]
 	@./scripts/experiment-run.sh
 
 experiments-table:  ## All runs -> results/summary.csv, mean +- sd per policy and profile
 	@./scripts/experiments-table.py
 
-experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=threshold PARAMS='{...}'
+experiment-prepare:  ## Stage 1: known state + agent with POLICY: make experiment-prepare RUN=exp001 POLICY=legacy/threshold PARAMS='{...}'
 	@./scripts/experiment-prepare.sh
 
 experiment-collect:  ## Stage 3: manifest + Prometheus series of the run window: make experiment-collect RUN=exp001 [POST_S=60]
@@ -185,3 +203,26 @@ plot:          ## QoS-over-time figure of a run -> results/<RUN>/qos.png + qos.p
 compare:       ## Paired comparison of two experiments (same seeds) -> results/compare-<A>-vs-<B>/: make compare A=c2-passive B=c2-thr-parent
 	@docker build -q -t macon-plot tools/plot >/dev/null
 	@docker run --rm --user $$(id -u):$$(id -g) -e A=$(A) -e B=$(B) -e SEED=$(SEED) -v $(CURDIR):/work macon-plot python scripts/compare-runs.py
+
+.PHONY: ml-dataset ml-train ml-test ml-simulate ml-placement
+
+##@ Proactive policy (v0.8): breach predictor (per application: name the runs, metrics and component)
+ML_H ?= 30
+ml-dataset:    ## Dataset from saved runs -> results/ml/<ML_NAME>.csv: make ml-dataset ML_NAME=ub1-h30 ML_RUNS='e2e-ubench-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=logic [ML_H=30]
+	@[ -n "$(ML_NAME)" ] && [ -n "$(ML_RUNS)" ] && [ -n "$(ML_METRICS)" ] && [ -n "$(ML_COMPONENT)" ] || { echo "set ML_NAME, ML_RUNS, ML_METRICS and ML_COMPONENT"; exit 1; }
+	@python3 ml/build_dataset.py --results results --runs '$(ML_RUNS)' --metrics $(ML_METRICS) --component $(ML_COMPONENT) --horizon $(ML_H) --name $(ML_NAME)
+
+ml-train:      ## Tree + baselines, leave-one-run-out -> ml/models/tree-<ML_NAME>.pkl/.json (pinned image): make ml-train ML_NAME=...
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh results/ml/$(ML_NAME).csv
+
+ml-simulate:   ## Replay the policies' decisions on saved runs: make ml-simulate ML_NAME=... [ML_MODEL=ml/models/tree-<ML_NAME>.pkl] [ML_POLICIES=all]
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh --simulate results/ml/$(ML_NAME).csv --model $(or $(ML_MODEL),ml/models/tree-$(ML_NAME).pkl) --policies $(or $(ML_POLICIES),passive)
+
+ml-placement:  ## Calibrate the cost-based return home (placement replay, w_res x horizon grid): make ml-placement ML_NAME=... [ML_MODEL=...]
+	@[ -n "$(ML_NAME)" ] || { echo "set ML_NAME"; exit 1; }
+	@./ml/train.sh --placement results/ml/$(ML_NAME).csv --model $(or $(ML_MODEL),ml/models/tree-$(ML_NAME).pkl)
+
+ml-test:       ## Unit tests: features, tree evaluator, proactive policies (in the agent image)
+	@docker run --rm --network none --user $$(id -u):$$(id -g) -v $(CURDIR):/repo:ro -w /repo/agent --entrypoint python macon-agent:latest -m unittest tests.test_predict

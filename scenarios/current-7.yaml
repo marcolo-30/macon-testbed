@@ -1,0 +1,36 @@
+# Today's cluster (local.mk FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000):
+# edge-1, edge-2 under fog-1 (domain d1); edge-3, edge-4 under fog-2 (domain d2); cloud-1.
+# `macon up` on the live 7-worker cluster changes nothing at the cluster layer.
+name: current-7
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: qos1
+    type: qos-app
+    domain: d1
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff, seed: 1, scale: 1.0}
+  - name: ub2
+    type: ubench
+    domain: d2
+    spec: apps/ubench/examples/chain-3.yaml
+    qos:
+      kind: composite
+      terms:
+        - {metric: latency, slo_ms: 300, weight: 0.6}
+        - {metric: throughput, weight: 0.3}
+        - {metric: errors, weight: 0.1}
+    load: {profile: onoff-long, seed: 1, scale: 1.0}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1, 2, 3]

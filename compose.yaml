@@ -132,6 +132,7 @@ services:
       - agent-data:/data
       - ./workloads/.generated:/kube:ro
       - ./agent:/config:ro                 # policy.conf, metrics.conf, policies/ (hot reload)
+      - ./ml/models:/ml/models:ro          # proactive_tree models ("model": "ml/models/<file>")
     depends_on:
       ejabberd:
         condition: service_healthy

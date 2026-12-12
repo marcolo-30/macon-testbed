@@ -1,0 +1,20 @@
+# Uneven hierarchy: fog-1 with 2 edges (edge-1, edge-2), fog-2 with 1 edge (edge-3), one cloud.
+# Needs the explicit workers list in Terraform (see `macon tfvars scenarios/uneven.yaml`).
+name: uneven
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 1}
+  clouds: 1
+apps:
+  - name: app1
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: onoff-long}
+agents:
+  policy: reactive
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1]

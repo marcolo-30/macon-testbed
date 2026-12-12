@@ -39,7 +39,7 @@
         "refresh": 2,
         "includeAll": true,
         "multi": true,
-        "regex": "/^mas-.*/",
+        "regex": "",
         "sort": 2,
         "current": {}
       }
@@ -75,7 +75,7 @@
       }
     ]
   },
-  "version": 2,
+  "version": 4,
   "panels": [
     {
       "id": 1,
@@ -89,7 +89,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**How to read this dashboard.** Pick a run above and set the time range to it. *Migrations* says what moved, from where to where, and why. *Messages between agents* is the conversation that led to it: a hospital agent **requests** a node, the others **offer** one or **refuse**, the requester **accepts** the best offer, moves the component and **confirms**; when the component leaves, the node is **freed**. Hospital A = fog-1, edge-1, edge-2; Hospital B = fog-2, edge-3, edge-4; Cloud = cloud-1."
+        "content": "**How to read this dashboard.** Pick a run above and set the time range to it. *Migrations* says what moved, from where to where, and why. *Messages between agents* is the conversation that led to it: an agent **requests** a node, the others **offer** one or **refuse**, the requester **accepts** the best offer, moves the component and **confirms**; when the component leaves, the node is **freed**. Each agent manages one domain (a fog and its edges, or several fogs); cloud agents only offer their cloud node."
       }
     },
     {
@@ -159,7 +159,7 @@
             },
             "renameByName": {
               "Time": "Time",
-              "who": "Hospital",
+              "who": "Agent",
               "about": "Component",
               "from_node": "From",
               "to_node": "To",
@@ -194,7 +194,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Hospital"
+              "options": "Agent"
             },
             "properties": [
               {
@@ -592,7 +592,7 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "App QoS per hospital (policy threshold 0.8)",
+      "title": "Application QoS (app_qos; policy threshold 0.8)",
       "datasource": {
         "type": "prometheus",
         "uid": "${ds}"
@@ -629,38 +629,7 @@
             ]
           }
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Hospital a"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#257de0"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Hospital b"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#ee7fac"
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "options": {
         "legend": {
@@ -678,8 +647,8 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "max by (site) (onco_app_qos{site=~\"a|b\"})",
-          "legendFormat": "Hospital {{site}}"
+          "expr": "avg by (app) (app_qos)",
+          "legendFormat": "{{app}}"
         }
       ]
     },
@@ -838,7 +807,7 @@
     {
       "id": 8,
       "type": "state-timeline",
-      "title": "Where each hospital's analysis runs (component placement, not the agent)",
+      "title": "Where each managed component runs (component placement, not the agent)",
       "datasource": {
         "type": "prometheus",
         "uid": "${ds}"
@@ -983,27 +952,12 @@
             "type": "prometheus",
             "uid": "${ds}"
           },
-          "expr": "label_replace(max by (service_name, continuum_node) (macon_app_placement{component=\"analysis\"}) == 1, \"hospital\", \"Hospital $1\", \"service_name\", \"macon-agent-(.*)\")",
-          "legendFormat": "{{hospital}}: analysis on {{continuum_node}}"
+          "expr": "label_replace(max by (service_name, component, continuum_node) (macon_app_placement) == 1, \"agent\", \"$1\", \"service_name\", \"macon-agent-?(.*)\")",
+          "legendFormat": "{{agent}} {{component}}: on {{continuum_node}}"
         }
       ],
       "description": "Reported by each hospital agent: the node that runs its analysis component. The agents themselves run in the management plane (Docker), outside the cluster.",
-      "transformations": [
-        {
-          "id": "renameByRegex",
-          "options": {
-            "regex": "^Hospital a:(.*)",
-            "renamePattern": "Hospital A:$1"
-          }
-        },
-        {
-          "id": "renameByRegex",
-          "options": {
-            "regex": "^Hospital b:(.*)",
-            "renamePattern": "Hospital B:$1"
-          }
-        }
-      ]
+      "transformations": []
     },
     {
       "id": 9,

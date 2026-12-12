@@ -1,0 +1,95 @@
+{
+ "format": "macon-tree/1",
+ "features": [
+  "qos",
+  "qos_slope_30",
+  "qos_slope_60",
+  "qos_min_60",
+  "arrivals_per_min",
+  "arrivals_slope_30",
+  "offered_now_cores",
+  "load_ratio",
+  "offered_slope_60",
+  "cpu_util",
+  "cpu_slope_30",
+  "cpu_sat_s",
+  "stage_s",
+  "stage_slope_30",
+  "since_load_change_s"
+ ],
+ "horizon_s": 30.0,
+ "qos_min": 0.8,
+ "nodes": [
+  {
+   "feature": "cpu_util",
+   "threshold": 0.6702244877815247,
+   "left": 1,
+   "right": 6
+  },
+  {
+   "feature": "stage_s",
+   "threshold": 0.03150949999690056,
+   "left": 2,
+   "right": 5
+  },
+  {
+   "feature": "arrivals_per_min",
+   "threshold": 787.1999816894531,
+   "left": 3,
+   "right": 4
+  },
+  {
+   "leaf": true,
+   "p": 0.0036,
+   "n": 279
+  },
+  {
+   "leaf": true,
+   "p": 0.15,
+   "n": 20
+  },
+  {
+   "leaf": true,
+   "p": 0.3667,
+   "n": 30
+  },
+  {
+   "feature": "offered_now_cores",
+   "threshold": 0.33900000154972076,
+   "left": 7,
+   "right": 8
+  },
+  {
+   "leaf": true,
+   "p": 0.6207,
+   "n": 29
+  },
+  {
+   "leaf": true,
+   "p": 1.0,
+   "n": 147
+  }
+ ],
+ "trained": {
+  "dataset": "ub1-h30",
+  "dataset_sha_git": "c88b79e449bca19d9860815af164b9d471f58afa",
+  "runs": [
+   "ub-data-none-s1",
+   "ub-data-none-s10",
+   "ub-data-none-s2",
+   "ub-data-none-s3",
+   "ub-data-none-s4",
+   "ub-data-none-s5",
+   "ub-data-none-s6",
+   "ub-data-none-s7",
+   "ub-data-none-s8",
+   "ub-data-none-s9"
+  ],
+  "rows": 505,
+  "positives": 180,
+  "max_depth": 3,
+  "min_samples_leaf": 20,
+  "p_threshold": 0.5,
+  "sklearn": "1.9.1"
+ }
+}

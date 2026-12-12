@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 ADMIN=$PWD/infra/.generated/kubeconfig-continuum.yaml
 D=${XMPP_DOMAIN:-macon.local}
-POLICY=${POLICY:-qos_threshold}
+POLICY=${POLICY:-legacy/qos_threshold}
 PARAMS=${PARAMS:-"{}"}
 SITES="a b"
 

@@ -1,9 +1,13 @@
 // Open-model load driven by a generated schedule (scripts/loadgen-schedule.py).
 // Same profile + seed -> same arrival-rate stages and the same CPU cost per request index.
+// TARGET_URL (env) selects the endpoint (default: the v0.3 qos-app); cpu_ms is sent as a
+// query parameter (ubench ignores it: its graph sets the work). schedule.time_unit is
+// '1s' unless the scenario scaled the rates (then '1m', rates per minute).
 import http from 'k6/http';
 import exec from 'k6/execution';
 
 const schedule = JSON.parse(open('/scripts/schedule.json'));
+const target = __ENV.TARGET_URL || 'http://qos-app.apps:8080/work';
 
 export const options = {
   discardResponseBodies: true,
@@ -12,7 +16,7 @@ export const options = {
     load: {
       executor: 'ramping-arrival-rate',
       startRate: schedule.start_rate,
-      timeUnit: '1s',
+      timeUnit: schedule.time_unit || '1s',
       // Enough VUs up front: a saturated node holds requests for seconds, and
       // allocating VUs late shows up as dropped iterations (a k6 artifact).
       preAllocatedVUs: Math.min(400, Math.max(50, schedule.peak_rate * 10)),
@@ -34,7 +38,7 @@ export default function () {
   const cost = schedule.cpu_ms;
   const i = exec.scenario.iterationInTest;
   const ms = cost.jitter ? cost.mean * (1 + cost.jitter * (2 * unit(schedule.seed, i) - 1)) : cost.mean;
-  http.get(`http://qos-app.apps:8080/work?cpu_ms=${ms.toFixed(1)}`, { tags: { name: 'work' } });
+  http.get(`${target}?cpu_ms=${ms.toFixed(1)}`, { tags: { name: 'work' } });
 }
 
 // One machine-readable line; scripts/load-run.sh extracts it to k6-summary.json.

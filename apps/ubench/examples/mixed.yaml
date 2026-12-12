@@ -1,0 +1,29 @@
+# mixed: one service per resource. compute is CPU-heavy, cache is memory-heavy
+# and stateful (256 MiB kept in memory, restored at 20 ms/MiB after a move), and
+# storage does synchronous disk I/O. The frontend calls them in sequence.
+name: mixed
+entry: frontend
+qos: {kind: simple, slo_ms: 400}
+defaults: {workers: 2, timeout_s: 30}
+services:
+  frontend:
+    job: {type: cpu, ms: 3}
+    calls: [compute, cache, storage]
+    response_kib: 4
+  compute:
+    job: {type: cpu, ms: 50}
+    migrable: true
+    tiers: [edge, fog, cloud]
+    workers: 4
+  cache:
+    job:
+      - {type: memory, mib: 16}
+      - {type: cpu, ms: 5}
+    state_mib: 256
+    restore_ms_per_mib: 20
+    migrable: true
+    tiers: [fog, cloud]
+  storage:
+    job:
+      - {type: io, kib: 256, sync: true}
+      - {type: sleep, ms: 5}
