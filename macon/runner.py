@@ -101,10 +101,11 @@ def apps_up(scenario, kube, build=False, log=print):
         mod, docs = app_docs(app, scenario, log)
         if mod is None:
             continue
-        if build and hasattr(mod, "build"):
+        if build and (hasattr(mod, "build_app") or hasattr(mod, "build")):
             log("    build")
             if not kube.dry_run:
-                mod.build()
+                # build_app(app, scenario): plug-ins whose images depend on the app (container)
+                mod.build_app(app, scenario) if hasattr(mod, "build_app") else mod.build()
         kube.ensure_namespace(app["namespace"], {"macon/scenario": scenario["name"], "macon/app": app["name"],
                                                  "macon/domain": app["domain"]})
         kube.apply(docs)

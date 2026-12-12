@@ -1,7 +1,7 @@
 """Application QoS over a sliding window (docs/scenario.md, section 2).
 
-Shared by apps/ubench and apps/qos-app: the two files are identical copies
-(each app is its own Docker build context); macon/tests/test_apps.py checks it.
+Shared by apps/ubench, apps/qos-app and the SDK (apps/sdk/python): the files are
+identical copies (each app is its own Docker build context); macon/tests checks it.
 
 QoS spec (the `qos` block of a scenario app):
   {"kind": "simple", "slo_ms": 300}

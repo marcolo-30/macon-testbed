@@ -219,9 +219,10 @@ def schedule(app, seed, scale=None):
     return sched
 
 
-def k6_job(app, target_url, sched, run_id):
+def k6_job(app, target_url, sched, run_id, extra_env=None):
     """ConfigMap (loadgen/load.js + schedule) and the k6 Job on the control plane,
-    as scripts/load-run.sh does, in the app's namespace."""
+    as scripts/load-run.sh does, in the app's namespace. `extra_env` ({name: value})
+    adds load.js options (METHOD, BODY, CONTENT_TYPE, SEND_CPU_MS)."""
     with open(REPO / "loadgen" / "load.js", encoding="utf-8") as f:
         script = f.read()
     cm = configmap(app, "k6-load", {"load.js": script, "schedule.json": json.dumps(sched, indent=1)}, "load")
@@ -238,7 +239,8 @@ def k6_job(app, target_url, sched, run_id):
                              "effect": "NoSchedule"}],
             "containers": [{"name": "k6", "image": K6_IMAGE,
                             "args": ["run", "--quiet", "/scripts/load.js"],
-                            "env": [{"name": "TARGET_URL", "value": target_url}],
+                            "env": [{"name": "TARGET_URL", "value": target_url}]
+                                   + env_list(extra_env or {}),
                             "volumeMounts": [{"name": "scripts", "mountPath": "/scripts"}]}],
             "volumes": [{"name": "scripts", "configMap": {"name": "k6-load"}}]}}}}
     return docs(cm, job)
@@ -249,8 +251,9 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 
-def build_image(context, tag, cluster=CLUSTER):
+def build_image(context, tag, cluster=CLUSTER, dockerfile=None):
     """docker build, then k3d image import (the tag does not change on rebuilds:
     running Deployments need a rollout restart to pick the new image)."""
-    run(["docker", "build", "-t", tag, str(REPO / context)])
+    extra = ["-f", str(REPO / dockerfile)] if dockerfile else []
+    run(["docker", "build", "-t", tag, *extra, str(REPO / context)])
     run(["k3d", "image", "import", tag, "-c", cluster])

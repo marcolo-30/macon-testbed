@@ -37,9 +37,9 @@ domains:                           # optional; default: one domain per fog (d1 =
   d2: {fogs: [fog-2]}
 apps:
   - name: app1                     # [a-z0-9-]+; namespace = app-<name>
-    type: ubench                   # ubench | qos-app (onco: branch `onco`)
+    type: ubench                   # ubench | qos-app | container (onco: branch `onco`)
     domain: d1                     # the domain whose agent manages this app
-    spec: apps/ubench/examples/chain-3.yaml   # type-specific (ubench: service graph)
+    spec: apps/ubench/examples/chain-3.yaml   # type-specific (ubench: service graph; container: components)
     qos:                           # see section 2
       kind: simple
       slo_ms: 300
@@ -205,7 +205,7 @@ Each app type declares its components for the agent (`app.conf` format of
 - `macon/apps/<type>.py` (`qos-app` -> `qos_app.py`): `render(app, scenario) ->
   list[str]` (k8s YAML), `agent_conf(app, scenario) -> dict` (app.conf),
   `metrics_conf(app, scenario) -> dict`; optional `build()` (image build + `k3d image
-  import`), `load_job(app, scenario, seed, run_id) -> list[str]` (its `Job` objects
+  import`; `build_app(app, scenario)` instead when the images depend on the app), `load_job(app, scenario, seed, run_id) -> list[str]` (its `Job` objects
   are waited for), `reset(app, scenario, run_id)` (default: re-apply `render` and
   `rollout restart` its Deployments) and `collect(app, scenario, run_id, outdir)`.
 - `macon/agents.py`: `render(scenario, arm, run_id) -> list[str]`, optional
@@ -253,7 +253,27 @@ Each app type declares its components for the agent (`app.conf` format of
 |---|---|---|
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
+| `container` | Bring your own app: any images (pinned by digest, or a local `build`), one Deployment + Service per declared component; no Python plug-in. The components export the contract metrics (`apps/sdk/README.md`; Python SDK `apps/sdk/python`). Example `apps/examples/hello.yaml`, scenario `byoa-hello` | simple, graded or composite (computed by the app) |
 | `onco` | The v0.5 oncology pipeline (MQTT). Its scenario plug-in is on branch `onco` (application-specific work is kept there); `main` keeps the v0.5 compose setup (`apps/onco-pipeline/`) | composite (`onco_app_qos`, exposed as `app_qos`) |
+
+### `type: container`
+
+`spec` is a YAML file (relative to the repo) or an inline mapping:
+
+```yaml
+components:                          # one Deployment + Service per component, namespace app-<name>
+  front: {image: registry/front@sha256:..., port: 8080, entry: true, calls: [back], cpu_ms: 3}
+  back:  {build: apps/examples/back, migrable: true, tiers: [fog, cloud], tier: edge,
+          state_mib: 64, cpu_ms: 30, env: {K: v}, args: [...], resources: {...}, health: /health}
+load: {path: /work, method: GET}     # the entry endpoint k6 hits (body, content_type optional)
+```
+
+Exactly one `entry` (implicit with a single component); `calls` only gives the
+agent's peers; `cpu_ms` becomes the app conf's `cpu_s` (demand = arrivals x
+cpu_s). Pods get the OTLP endpoint of their node, the resource attributes `app`,
+`domain`, `component` and `MACON_*` / `QOS_SPEC` variables; the metrics conf has
+the same entries as `ubench`, so `reactive` and `proactive` work unchanged. Full
+format and the contract for non-Python apps: `apps/sdk/README.md`.
 
 ## 5. Usage
 
@@ -279,6 +299,7 @@ SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios:
 | `current-7` | the default 7-worker cluster (`macon up` leaves it untouched) |
 | `hetero` | the same hierarchy with heterogeneous nodes and links (per-node cpus / memory / profile, tier and link overrides) |
 | `e2e-ubench` | first end-to-end check: µBench `chain-3`, arms `none` and `reactive` |
+| `byoa-hello` | bring your own app: `type: container` with the SDK example `apps/examples/hello`, arms `none` and `reactive` |
 | `ub-data` | runs without agents, seeds 1-10: training data of the proactive model |
 | `ub-4arms` | the v0.7 comparison: `none`, `cloud`, `reactive`, `proactive` x seeds 11-20 (`docs/results/ub-4arms/`) |
 | `dash-check*` | short checks of a policy or a dashboard (one seed) |

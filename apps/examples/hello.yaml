@@ -1,0 +1,25 @@
+# hello: two components of the same image (apps/examples/hello), front -> back.
+# Scenario: scenarios/byoa-hello.yaml. Format: macon/apps/container.py, apps/sdk/README.md.
+components:
+  front:
+    build: {context: apps, dockerfile: apps/examples/hello/Dockerfile}
+    image: hello:dev                 # the local tag of the build
+    entry: true
+    port: 8080
+    health: /health
+    env: {WORK_MS: 3, DOWNSTREAM_URL: "http://back:8080/work"}
+    cpu_ms: 3
+    calls: [back]
+  back:
+    build: {context: apps, dockerfile: apps/examples/hello/Dockerfile}
+    image: hello:dev
+    port: 8080
+    health: /health
+    env: {WORK_MS: 30}
+    cpu_ms: 30
+    migrable: true
+    tiers: [edge, fog, cloud]
+    tier: edge                       # starts next to the entry, on the domain's first edge
+load:
+  path: /work
+  method: GET
