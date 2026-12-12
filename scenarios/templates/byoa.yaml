@@ -1,0 +1,22 @@
+# Template of a bring-your-own-app scenario (docs/bring-your-own-app.md).
+# Copy to scenarios/<name>.yaml and set name, spec and arms.
+name: my-app
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+apps:
+  - name: myapp
+    type: container
+    domain: d1
+    spec: scenarios/templates/app-spec.yaml   # your spec
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: ramp-burst, seed: 1}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [none, reactive]
+seeds: [1, 2, 3]

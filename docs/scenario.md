@@ -288,7 +288,7 @@ format and the contract for non-Python apps: `apps/sdk/README.md`.
 
 ```bash
 pip install -r macon/requirements.txt          # PyYAML (already there if the agent deps are installed)
-python3 -m macon validate scenarios/uneven.yaml
+python3 -m macon validate scenarios/uneven.yaml [--live]   # --live: the QoS contract in Prometheus
 python3 -m macon topology scenarios/uneven.yaml
 python3 -m macon tfvars   scenarios/uneven.yaml   # TF_VAR_* (or --format json)
 python3 -m macon plan     scenarios/uneven.yaml   # terraform plan of infra/ (applies nothing)

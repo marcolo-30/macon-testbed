@@ -114,6 +114,14 @@ def cmd_report(sc, args):
     return 0
 
 
+def cmd_validate(sc, args):
+    print(f"{sc['name']}: valid")
+    if not args.live:
+        return 0
+    from macon import contract
+    return 1 if contract.check(sc, args.prometheus, args.window_s) else 0
+
+
 def parser():
     p = argparse.ArgumentParser(prog="macon", description="MACON testbed scenarios (docs/scenario.md)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -124,7 +132,10 @@ def parser():
         s.set_defaults(fn=fn)
         return s
 
-    add("validate", lambda sc, a: print(f"{sc['name']}: valid") or 0, "validate the scenario")
+    s = add("validate", cmd_validate, "validate the scenario (--live: also the QoS contract in Prometheus)")
+    s.add_argument("--live", action="store_true", help="check that the deployed apps export the QoS contract")
+    s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
+    s.add_argument("--window-s", type=int, default=120, help="look back this many seconds (default 120)")
     add("topology", cmd_topology, "preview nodes, domains, links and RAM (applies nothing)")
     s = add("tfvars", cmd_tfvars, "print the Terraform inputs of infra/ for the scenario")
     s.add_argument("--format", choices=("env", "json"), default="env")

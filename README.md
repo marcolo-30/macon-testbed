@@ -364,6 +364,7 @@ In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hos
 
 - **`type: container`**: declare your app's components in a spec (images pinned by digest, or a local `build`; port, migrable components, the endpoint the load hits). The app exports the QoS contract (`app_qos` and a few metrics, [`apps/sdk/README.md`](apps/sdk/README.md); Python SDK in `apps/sdk/python`). Example: `apps/examples/hello`, `scenarios/byoa-hello.yaml`.
 - **Node and link profiles in the scenario**: `topology.tier_profiles`, `topology.link_profiles` and per-node `cpus` / `memory_mb` / `profile` (`topology.nodes`, or on `fogs.<fog>`), merged over the `infra/variables.tf` defaults (`scenarios/hetero.yaml`). A changed CPU quota needs its own profile name; the agents receive the `{profile: cores}` table. `python3 -m macon verify scenarios/<x>.yaml` checks the cluster against the scenario's limits and design RTTs.
+- **Guide and check**: [`docs/bring-your-own-app.md`](docs/bring-your-own-app.md), templates in `scenarios/templates/`; `python3 -m macon validate scenarios/<x>.yaml --live` checks in Prometheus that the deployed apps export the contract.
 - **Several apps per agent**: the domain agent manages every app of its domain (`agents.per_app.<app>: {priority, params}`), one migration at a time across them; capacity and Contract Net offers are counted across its apps. Single-app runs behave as in v0.7.
 
 ## 5. Troubleshooting

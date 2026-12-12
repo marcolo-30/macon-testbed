@@ -1,0 +1,23 @@
+# Template of a `type: container` app spec (docs/bring-your-own-app.md).
+# Copy it next to your app, rename the components and fill in the images.
+components:
+  api:                               # the entry: receives the load
+    image: registry.example.org/you/api@sha256:<digest>   # or: build: {context: <dir>, dockerfile: <dir>/Dockerfile}
+    entry: true
+    port: 8080
+    health: /health
+    env: {}
+    cpu_ms: 5                        # nominal CPU per request (ms)
+    calls: [worker]
+  worker:                            # what the agent may move
+    image: registry.example.org/you/worker@sha256:<digest>
+    port: 8080
+    health: /health
+    cpu_ms: 40
+    migrable: true
+    tiers: [edge, fog, cloud]
+    tier: edge                       # initial placement (or node: edge-2)
+    state_mib: 0
+load:
+  path: /work                        # the endpoint the k6 Job hits on the entry
+  method: GET
