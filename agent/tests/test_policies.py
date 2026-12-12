@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import time as time_module
+import time
 import types
 import unittest
 
@@ -210,6 +211,34 @@ def tree_model(path):
 
 
 @unittest.skipUnless(HAVE, "agent dependencies (spade) not installed")
+class Revisit(unittest.TestCase):
+    """two-apps (v0.8): logic went fog-1 -> edge-3 -> fog-1 -> fog-2 -> cloud-1 -> fog-2 -> fog-1."""
+
+    def setUp(self):
+        import policy_lib
+        self.lib = policy_lib
+        self.a = stub_agent(placement={"gateway": "edge-1", "logic": "edge-2", "store": "fog-1"})
+        self.a.home["logic"] = "edge-1"
+        self.a.knowledge = knowledge(0.3, edge1_cpu=0.2, demand=0.6, own=0.6)
+
+    def target(self, revisit_s):
+        node, _ = self.lib.best_node(self.a, "logic", qos=0.3, revisit_s=revisit_s)
+        return node
+
+    def test_a_node_just_left_is_not_a_candidate(self):
+        self.assertEqual(self.target(300.0), "fog-1")
+        self.a.left = {"logic": {"fog-1": time.monotonic() - 10}}
+        self.assertNotEqual(self.target(300.0), "fog-1")
+        self.assertEqual(self.target(0.0), "fog-1")              # off: as in v0.7
+
+    def test_left_long_ago_or_home_is_allowed(self):
+        self.a.left = {"logic": {"fog-1": time.monotonic() - 400}}
+        self.assertEqual(self.target(300.0), "fog-1")
+        self.a.knowledge["node_cpu_cores"]["fog-1"] = 1.9              # fog-1 full: home is the best
+        self.a.left = {"logic": {"edge-1": time.monotonic() - 10}}
+        self.assertEqual(self.target(300.0), "edge-1")
+
+
 class Proactive(unittest.TestCase):
     def test_acts_before_qos_falls_and_only_once_per_alarm(self):
         with tempfile.TemporaryDirectory() as d:

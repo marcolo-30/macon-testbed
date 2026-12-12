@@ -31,5 +31,5 @@ agents:
     ub1: {priority: 1}
     hello: {priority: 2}
   cloud_agent: true
-arms: [reactive]
+arms: [none, reactive]
 seeds: [1]
