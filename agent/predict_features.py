@@ -1,4 +1,4 @@
-"""Features for the proactive policies (v0.8), shared by training and online use.
+"""Features for the proactive policy (v0.7), shared by training and online use.
 
 The same code runs in two places, so the model sees the same numbers offline and
 online:

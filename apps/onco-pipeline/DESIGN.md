@@ -1,5 +1,9 @@
 # onco-pipeline: design (v0.5.0, draft)
 
+> Design document of v0.5.0, kept as written. Since v0.7.0 the general application
+> of the experiments is `apps/ubench`; the onco scenario plug-in and models live on
+> the branch `onco`, and `main` keeps the v0.5/v0.6 compose setup (README, section 4).
+
 A synthetic oncology imaging pipeline for the MACON testbed: chest CT studies
 flow from scanners (edge) through a hospital server (fog) to a regional cloud,
 over MQTT. It replaces the single-endpoint `qos-app` as the application under

@@ -1,14 +1,17 @@
-# Breach predictor for the proactive policies
+# Breach predictor for the proactive policy
 
-The proactive policies (`agent/policies/proactive_trend.py`, `proactive_tree.py`)
-change only *when* the agent acts: they migrate when a QoS breach (`app_qos` <
-`qos_min`) is expected within a horizon H, instead of after it has lasted
-`sustain` cycles. What to move and where stay those of `qos_cnp`. This directory
-builds the data, trains the tree, and replays the policies offline.
+The proactive policy (`agent/policies/proactive.py`) changes only *when* the
+agent acts: it migrates when a QoS breach (`app_qos` < `qos_min`) is expected
+within a horizon H, instead of after it happened. What to move, where and the
+return home are those of `reactive`. This directory builds the data, trains the
+tree, and replays the policies offline.
 
-A model belongs to one application (its load and its nodes); this branch holds
-the tooling only. Application-specific models, datasets and results live on the
-application's branch (`onco` for the oncology pipeline).
+A model belongs to one application (its load and its nodes). The model in
+`models/` is the one of the v0.7 comparison: `tree-ub1-h30` (µBench `chain-3`,
+H = 30 s, trained on `scenarios/ub-data.yaml`, seeds 1-10 without agents; its
+report is `tree-ub1-h30-report.json`). The oncology models live on the branch
+`onco`. The older `legacy/proactive_trend` and `legacy/proactive_tree` policies
+are still replayed by `simulate_policy.py`.
 
 ## Pieces
 
@@ -25,9 +28,10 @@ application's branch (`onco` for the oncology pipeline).
 
 ```bash
 # 1. runs without agent (arm none) of the application, several seeds
-macon run scenarios/<scenario>.yaml            # arms: [none], seeds: [1, 2, ...]
-# 2. dataset (metrics conf = the agent's one for that app, with the predict_features entries)
-make ml-dataset ML_NAME=<app>-h30 ML_RUNS='<scenario>-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=<component>
+python3 -m macon run scenarios/<scenario>.yaml       # arms: [none], seeds: [1, 2, ...]
+# 2. dataset, with the metrics the proactive policy itself queries (filled from each run's app.conf)
+python3 ml/build_dataset.py --runs '<scenario>-none-s*' --policy proactive --horizon 30 --name <app>-h30
+#    (or with an explicit metrics conf: make ml-dataset ML_NAME=<app>-h30 ML_RUNS=... ML_METRICS=... ML_COMPONENT=...)
 # 3. tree + baselines (pinned image) -> ml/models/tree-<app>-h30.pkl / .json
 make ml-train ML_NAME=<app>-h30
 # 4. what the policies would have done, and the cost-based return home
@@ -35,18 +39,27 @@ make ml-simulate ML_NAME=<app>-h30
 make ml-placement ML_NAME=<app>-h30
 ```
 
-The agent then runs `proactive_tree` with `{"model": "ml/models/tree-<app>-h30.pkl", "p_min": 0.7}`.
+A scenario then uses it as the params of the `proactive` arm (`macon` ships the
+model in the agent's ConfigMap):
+
+```yaml
+agents:
+  arm_params:
+    proactive: {model: ml/models/tree-<app>-h30.pkl, p_min: 0.7}
+arms: [none, cloud, reactive, proactive]
+```
 
 ## Going back home: by cost
 
-The proactive policies return a component home only when it is cheaper over the
-next `cost_horizon_s`, migration included (`return_mode: cost`,
-`agent/placement_cost.py`); P(breach at home) comes from the model evaluated as
-if the component ran there. Without it, a proactive move is undone right before
+With `return: cost`, `reactive` and `proactive` return a component home only
+when it is cheaper over the next `horizon_s`, migration included
+(`agent/placement_cost.py`); for `proactive`, P(breach at home) comes from the
+model evaluated as if the component ran there. (The v0.7 comparison uses
+`return: rule`: back home in every quiet period, when the current load fits.) Without it, a proactive move is undone right before
 the burst it anticipated (the old rule only sees that QoS is healthy). P(breach) is 0 on a node where the demand (5-min peak of
 the offered load) fits in the free CPU: the model was trained where the
 component saturated its node and says nothing about bigger nodes. Defaults:
-`cost_horizon_s` 30 (the model horizon) and `w_res` 0.05, from
+`horizon_s` 30 (the model horizon) and `w_res` 0.05, from
 `make ml-placement`; the weights express how much a core-second on each tier is
 worth against a second of SLO violation, so they are a choice of the operator.
 

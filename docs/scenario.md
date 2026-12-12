@@ -5,10 +5,11 @@ One scenario file describes an experiment: the continuum topology, the domains
 arms to compare. Three commands read the same file, so they never disagree:
 
 ```bash
-macon topology scenarios/example.yaml   # preview nodes, links, domains, RAM (applies nothing)
-macon up       scenarios/example.yaml   # cluster + apps + agents
-macon run      scenarios/example.yaml   # every arm x seed, results in results/<scenario>-<arm>-s<seed>/
-macon down     scenarios/example.yaml
+python3 -m macon topology scenarios/example.yaml   # preview nodes, links, domains, RAM (applies nothing)
+python3 -m macon up       scenarios/example.yaml   # cluster + apps + agents
+python3 -m macon run      scenarios/example.yaml   # every arm x seed, results in results/<scenario>-<arm>-s<seed>/
+python3 -m macon report   scenarios/example.yaml   # per-run QoS, migrations, cost; arms paired by seed
+python3 -m macon down     scenarios/example.yaml
 ```
 
 This document is the contract between the parts (scenario tooling, applications,
@@ -40,6 +41,9 @@ agents:
   policy: reactive                 # policy of every domain agent: passive | reactive | proactive
                                    # (any file in agent/policies/; older ones in policies/legacy/)
   params: {}                       # policy params
+  arm_params:                      # optional: params of one arm, merged over params
+    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+  env: {}                          # optional: extra environment of every agent pod
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
 arms: [none, reactive]             # none = no agents; cloud = migrable components on cloud-1, no agents;
                                    # reactive = agents.policy; any other name = that policy (e.g. proactive)
@@ -83,7 +87,7 @@ Details fixed by the implementation (`macon/scenario.py`):
  "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
  "clouds": ["cloud-1"],
  "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
- "agents": {"policy", "params", "cloud_agent"},
+ "agents": {"policy", "params", "cloud_agent", "arm_params"?, "env"?},
  "arms": [...], "seeds": [...],
  "path": "<absolute path of the scenario file>"}
 ```
@@ -185,10 +189,10 @@ Each app type declares its components for the agent (`app.conf` format of
   `results/<run>/agent-<x>/events.jsonl` and `agent.log` from the pod logs.
 - An agent manages one app: a domain with several apps gets an agent for the
   first one (warning).
-- The agent must not assume the testbed: node label keys (`continuum/name`,
+- The agent does not assume the testbed: node label keys (`continuum/name`,
   `continuum/tier`, `continuum/parent`), the metric source and the actuator
-  (patch the Deployment's nodeSelector) are configurable, with today's values as
-  defaults.
+  (patch the Deployment's nodeSelector) are configurable, with the testbed's
+  values as defaults (`agent/README.md`, Environment).
 
 ## 4. Applications catalogue
 
@@ -196,7 +200,7 @@ Each app type declares its components for the agent (`app.conf` format of
 |---|---|---|
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
-| `onco` | The v0.5 oncology pipeline (MQTT); only on branch `onco` (application-specific work is kept there) | composite (existing `onco_app_qos`, exposed as `app_qos`) |
+| `onco` | The v0.5 oncology pipeline (MQTT). Its scenario plug-in is on branch `onco` (application-specific work is kept there); `main` keeps the v0.5 compose setup (`apps/onco-pipeline/`) | composite (`onco_app_qos`, exposed as `app_qos`) |
 
 ## 5. Usage
 
@@ -213,9 +217,21 @@ python3 -m unittest discover -s macon/tests -t .
 ```
 
 Make wrappers: `make scenario-topology|scenario-up|scenario-run|scenario-down
-SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios: `example`,
-`current-7` (today's cluster: `macon up` leaves it untouched), `uneven`,
-`edge-fog-only` (no cloud), `one-domain-two-fogs`.
+SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios:
+
+| Scenario | What |
+|---|---|
+| `example`, `uneven`, `edge-fog-only` (no cloud), `one-domain-two-fogs` | topology examples |
+| `current-7` | the default 7-worker cluster (`macon up` leaves it untouched) |
+| `e2e-ubench` | first end-to-end check: µBench `chain-3`, arms `none` and `reactive` |
+| `ub-data` | runs without agents, seeds 1-10: training data of the proactive model |
+| `ub-4arms` | the v0.7 comparison: `none`, `cloud`, `reactive`, `proactive` x seeds 11-20 (`docs/results/ub-4arms/`) |
+| `dash-check*` | short checks of a policy or a dashboard (one seed) |
+
+Arms: `none` (no agents), `cloud` (every migrable component patched to the first
+cloud node before the load, no agents), `reactive` (= `agents.policy`) and any
+other name, which is the policy file of that name (e.g. `proactive`). The arm
+order rotates one step per seed, so no arm always runs first.
 
 `macon run`, per arm x seed (run id `<scenario>-<arm>-s<seed>`; it refuses to
 overwrite existing results or to run with uncommitted changes): delete leftover
@@ -226,5 +242,14 @@ seed, policy, params, git SHA and dirty flag, times `start`, `agents_ready`,
 `load_start`, `load_end`, `end`, job states, status), `scenario.yaml` (copy),
 `scenario.json` (resolved), `apps/<app>/{app.conf,metrics.conf}`, `agents.yaml`,
 `load.yaml`, `load-<job>.log`, plus whatever the plug-ins' `collect` write.
+The manifest also records `health`: whether the testbed stalled during the load
+(host sleep, VM freeze), from the network probes' sample rate (`macon/health.py`).
+
+`macon report` reads the runs back from Prometheus (QoS levels, worst p95,
+migrations and pause, core-seconds per tier and cost) and writes
+`results/<scenario>-report/` (`summary.md`, `runs.csv`, `runs.json`): medians per
+arm and, for each pair of arms, the exact Wilcoxon signed-rank test paired by
+seed. A run during which the testbed stalled drops its seed from every arm
+(`--keep-stalled` keeps it).
 `MACON_RESULTS_DIR` overrides `results/`; an exported `KUBECONFIG` overrides the
 generated one.
