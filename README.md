@@ -29,7 +29,8 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
-| `v0.8.0` | Proactive policy (trend and decision tree) compared with no agent and the reactive agent | Planned |
+| `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Planned |
+| `v0.9.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 **Everyday commands**
@@ -254,7 +255,7 @@ Passive (never migrates) against `threshold` with target `parent` (edge-1 -> fog
 | Lost requests | 979 ± 352 | **439 ± 169** |
 | Migrations | 0 | 5.6 ± 0.9 |
 
-Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a proactive policy (v0.8.0).
+Threshold lowered J in 5 of 5 seeds (median -43 %; exact Wilcoxon p = 0.031 one-sided). It is still reactive: it leaves after the queue has built up and returns home just before the next burst, which is the case for a proactive policy (v0.7.0).
 
 ### Oncology imaging pipeline (v0.5.0)
 
