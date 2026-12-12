@@ -28,7 +28,7 @@ Reproducible testbed for MACON experiments, split into two planes:
 | `v0.4.0` | MACON agent (MAPE-K, hot-swappable policies, migration by nodeSelector), reproducible experiments (`make experiment`, load profiles with seeds, cost J, figures, paired comparison) | Done |
 | `v0.5.0` | Oncology imaging pipeline (MQTT microservices with an application QoS), multi-component agent with the `qos_threshold` policy (when / what / where), n=10 paired result, onco Grafana dashboard and offline results viewer | Done |
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
-| `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application | Planned |
+| `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | In progress |
 | `v0.8.0` | Proactive policy (trend and decision tree) compared with no agent and the reactive agent | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
@@ -301,6 +301,32 @@ make mas-stop
 Grafana dashboard `Continuum / MAS (multi-agent)`: a table of migrations (what moved, from where to where, and why), a table of the messages between agents (who said what to whom), message and negotiation counts, QoS per hospital, node CPU and placement. The agents' events (`results/*/events.jsonl`) reach it through Grafana Alloy and Loki, with a plain-language sentence for each one (`agent/narrate.py`).
 
 In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hospital A, whose fog also hosts other services, negotiates hospital B's fog-2 and moves there; B returns home only after A leaves. Limitations: the agents run in the management plane (their messages do not cross the emulated links), and the sites and the nodes each agent offers are fixed in `compose.yaml` (generated from a scenario in v0.7.0).
+
+### Scenarios and the 4-arm comparison (v0.7.0)
+
+One scenario file describes the topology, the domains, the applications with their QoS and load, the agents' policy and the experiment (arms x seeds). The `macon` CLI builds everything from it and runs the experiment ([`docs/scenario.md`](docs/scenario.md)):
+
+```bash
+python3 -m macon topology scenarios/ub-4arms.yaml   # preview nodes, domains, links (applies nothing)
+python3 -m macon up       scenarios/ub-4arms.yaml   # cluster (if it differs) + apps + agents
+python3 -m macon run      scenarios/ub-4arms.yaml   # every arm x seed -> results/<scenario>-<arm>-s<seed>/
+python3 -m macon report   scenarios/ub-4arms.yaml   # per-run QoS, migrations, cost; arms paired by seed (Wilcoxon)
+```
+
+Agents run as pods (namespace `macon-agents`), one per domain plus a monitor-only agent per cloud node, and coordinate with Contract Net over XMPP. The general application is a µBench-style service graph (`apps/ubench/`); every app exposes the same QoS gauge `app_qos` (0-1). The proactive policy (`agent/policies/proactive.py`) migrates when a decision tree (`ml/`, trained on runs without agents) predicts a QoS breach within 30 s.
+
+Result (`scenarios/ub-4arms.yaml`, seeds 11-20 unseen by the model, n = 10 per arm; median, paired exact Wilcoxon; details and figures in [`docs/results/ub-4arms/`](docs/results/ub-4arms/)):
+
+| Arm | Mean QoS | Time QoS < 0.8 | Migrations | Cost |
+|---|---|---|---|---|
+| No agent | 0.579 | 358 s | 0 | 631 |
+| Cloud (static) | 0.992 | 0 s | 0 | 1788 |
+| Reactive | 0.858 | 152 s | 6 | 1016 |
+| Proactive | **0.954** | **40 s** | 6 | 1097 |
+
+The proactive agent beats the reactive one in all 10 seeds (QoS +0.091, 115 s less below the target; p = 0.002) at about 8 % more cost (not significant, p = 0.084), and reaches 96 % of the static-cloud QoS at 39 % less cost.
+
+![QoS per run, paired by seed](docs/results/ub-4arms/figures/fig1_qos_paired.png)
 
 ## 5. Troubleshooting
 

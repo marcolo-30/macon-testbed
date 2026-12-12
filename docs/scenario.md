@@ -41,7 +41,8 @@ agents:
                                    # (any file in agent/policies/; older ones in policies/legacy/)
   params: {}                       # policy params
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
-arms: [none, reactive]             # none = no agents; reactive = agents.policy; proactive = v0.8
+arms: [none, reactive]             # none = no agents; cloud = migrable components on cloud-1, no agents;
+                                   # reactive = agents.policy; any other name = that policy (e.g. proactive)
 seeds: [1]
 ```
 
@@ -62,7 +63,7 @@ Details fixed by the implementation (`macon/scenario.py`):
 - Defaults: `clouds: 0`, `domains` one per fog, `load: {profile: ramp, seed: 1,
   scale: 1.0}` (the profile must exist), `agents: {policy: passive, params: {},
   cloud_agent: true}`, `arms: [reactive]`, `seeds: [1]`. `policy` is `passive` or a
-  file in `agent/policies/`. `proactive` is rejected until v0.8.
+  file in `agent/policies/` (e.g. `proactive`, which needs `params.model`).
 - Unknown keys are errors (typos do not pass silently). App names: at most 59
   characters (namespace `app-<name>`); scenario names: at most 40.
 - Composite QoS: `latency` needs `slo_ms`; the weights are normalised in the
