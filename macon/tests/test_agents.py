@@ -132,20 +132,32 @@ class Render(unittest.TestCase):
         self.assertEqual(cloud["PEERS"], "agent_d1@macon.local,agent_d2@macon.local")
         self.assertEqual(cloud["APP_NAMESPACE"], "macon-agents")
 
-    def test_isolated_arm_has_no_contract_net(self):
+    def test_isolated_arm_keeps_its_domain_but_has_no_peers(self):
         sc = {**SCENARIO, "agents": {**SCENARIO["agents"],
                                      "arm_params": {"reactive": {"dwell": 1}, "reactive-isolated": {"x": 2}}}}
         docs = render(sc, arm="reactive-isolated")
         deps = by_kind(docs, "Deployment")
         self.assertEqual(sorted(n for _, n in deps), ["agent-cloud-1", "agent-d1", "agent-d2"])
-        for _, name in deps:
-            env = env_of(deps[("macon-agents", name)])
-            self.assertEqual((env["PEERS"], env["OFFER_NODES"]), ("", ""))
+        env = lambda n: env_of(deps[("macon-agents", n)])
+        # OFFER_NODES set: policy_lib.domain() = its domain only (not the whole cluster)
+        self.assertEqual((env("agent-d1")["PEERS"], env("agent-d1")["OFFER_NODES"]), ("", "fog-1,edge-1,fog-2,edge-2"))
+        self.assertEqual((env("agent-d2")["PEERS"], env("agent-d2")["OFFER_NODES"]), ("", "fog-3,edge-3"))
         cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-d1-conf")
         self.assertEqual(json.loads(cm["data"]["policy.conf"]),
                          {"policy": "qos_cnp", "params": {"qos_min": 0.7, "dwell": 1, "x": 2}})
+
+    def test_central_arm_has_no_contract_net(self):
+        deps = by_kind(render(arm="reactive-central"), "Deployment")
+        for _, name in deps:
+            env = env_of(deps[("macon-agents", name)])
+            self.assertEqual((env["PEERS"], env["OFFER_NODES"]), ("", ""))   # domain() = all nodes
+
+    def test_arm_variants(self):
         self.assertEqual(agents.base_arm("proactive-isolated"), "proactive")
+        self.assertEqual(agents.base_arm("reactive-central"), "reactive")
         self.assertEqual(agents.base_arm("reactive"), "reactive")
+        self.assertTrue(agents.isolated("reactive-isolated") and not agents.central("reactive-isolated"))
+        self.assertTrue(agents.central("reactive-central") and not agents.isolated("reactive-central"))
 
     def test_passwords_only_in_the_secret(self):
         docs = render()

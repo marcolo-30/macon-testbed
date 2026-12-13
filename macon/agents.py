@@ -66,20 +66,33 @@ EVENT_PREFIX = "MACON_EVENT "
 # Arms: none (no agents), cloud (no agents, migrable components on the first cloud node),
 # reactive (agents.policy), or the name of any policy in agent/policies/ (e.g. proactive,
 # passive). Per-arm params: agents.arm_params.<arm>, merged over agents.params.
-# "<arm>-isolated" (e.g. reactive-isolated): the same policy with no Contract Net
-# (no PEERS, no OFFER_NODES), so each agent only uses its own domain's nodes; the
-# ablation of the cooperation between agents.
+# Variants of an agent arm (e.g. reactive-isolated, proactive-central):
+#   <arm>-isolated  no peers (PEERS empty), OFFER_NODES = its domain: each agent uses
+#                   only its own domain's nodes and has nobody to ask (the ablation of
+#                   the cooperation between agents);
+#   <arm>-central   no Contract Net at all (PEERS and OFFER_NODES empty): an agent then
+#                   uses every node of the cluster without asking (policy_lib.domain), i.e.
+#                   one centralised controller; needs every app in one domain.
 NO_AGENT_ARMS = ("none", "cloud")
-ISOLATED = "-isolated"
+VARIANTS = ("-isolated", "-central")
+
+
+def _variant(arm):
+    return next((v for v in VARIANTS if isinstance(arm, str) and arm.endswith(v)), "")
 
 
 def base_arm(arm):
-    """The arm without the -isolated suffix."""
-    return arm[:-len(ISOLATED)] if isinstance(arm, str) and arm.endswith(ISOLATED) else arm
+    """The arm without its -isolated / -central suffix."""
+    v = _variant(arm)
+    return arm[:-len(v)] if v else arm
 
 
 def isolated(arm):
-    return base_arm(arm) != arm
+    return _variant(arm) == "-isolated"
+
+
+def central(arm):
+    return _variant(arm) == "-central"
 
 # Generic metrics every agent needs (Contract Net and the qos_* policies):
 # node CPU in cores and the median link RTT. An app's metrics_conf may override them.
@@ -259,7 +272,7 @@ def params_of(scenario, arm):
     agents = scenario.get("agents", {})
     per_arm = agents.get("arm_params") or {}
     return {**(agents.get("params") or {}), **(per_arm.get(base_arm(arm)) or {}),
-            **((per_arm.get(arm) or {}) if isolated(arm) else {})}
+            **((per_arm.get(arm) or {}) if base_arm(arm) != arm else {})}
 
 
 # --- render -------------------------------------------------------------------
@@ -383,9 +396,9 @@ def render(scenario, arm, run_id, image=None, passwords=None, register=True,
             "METRICS_CONF": "metrics.conf", "POLICY_CONF": "policy.conf",
             "APP_NAMESPACE": app_ns, "AGENT_NODE": a["node"],
             **({"APPS_CONF": "apps.conf"} if "apps.conf" in confs else {}),
-            # -isolated arms: no Contract Net (cnp.ContractNet.from_env -> None)
-            "PEERS": "" if isolated(arm) else ",".join(j for n, j in jids.items() if n != a["name"]),
-            "OFFER_NODES": "" if isolated(arm) else ",".join(a["offer"]),
+            # -isolated: no peers (own domain only); -central: no Contract Net (all nodes)
+            "PEERS": "" if base_arm(arm) != arm else ",".join(j for n, j in jids.items() if n != a["name"]),
+            "OFFER_NODES": "" if central(arm) else ",".join(a["offer"]),
             "HOME": "/tmp",
             **capacity_env(scenario),
             **extra_env,

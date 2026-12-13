@@ -424,12 +424,16 @@ def resolve(raw, path, workspace=None):
     if not isinstance(arms, list) or not arms:
         _fail("arms: expected a non-empty list (none, cloud, reactive, or a policy name)")
     for a in arms:
-        b = a[:-len("-isolated")] if isinstance(a, str) and a.endswith("-isolated") else a
-        if b != a and b in ("none", "cloud"):
-            _fail(f"arms: '{a}': arm {b} runs no agents, so it cannot be -isolated")
+        v = next((s for s in ("-isolated", "-central") if isinstance(a, str) and a.endswith(s)), "")
+        b = a[:-len(v)] if v else a
+        if v and b in ("none", "cloud"):
+            _fail(f"arms: '{a}': arm {b} runs no agents, so it cannot be {v}")
         if b not in ARMS and not (isinstance(b, str) and paths.find(f"agent/policies/{b}.py").is_file()):
             _fail(f"arms: unknown arm '{a}' (none, cloud, reactive, or a file in agent/policies/, "
-                  "optionally with the suffix -isolated)")
+                  "optionally with the suffix -isolated or -central)")
+        if v == "-central" and len({x["domain"] for x in apps}) > 1:
+            _fail(f"arms: '{a}': a -central arm needs every app in one domain "
+                  "(its agent then controls the whole cluster)")
         if a == "cloud" and not clouds:
             _fail("arms: 'cloud' needs a cloud node (topology.clouds >= 1)")
     if len(set(arms)) != len(arms):

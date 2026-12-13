@@ -176,6 +176,14 @@ class Validation(unittest.TestCase):
             sc(arms=["none-isolated"])
         with self.assertRaisesRegex(ScenarioError, "unknown arm 'nope-isolated'"):
             sc(arms=["nope-isolated"])
+        self.assertEqual(sc(arms=["reactive-central"])["arms"], ["reactive-central"])
+        with self.assertRaisesRegex(ScenarioError, "runs no agents"):
+            sc(arms=["cloud-central"])
+        q = {"kind": "simple", "slo_ms": 300}
+        two = [{"name": "a1", "type": "ubench", "domain": "d1", "qos": q},
+               {"name": "a2", "type": "ubench", "domain": "d2", "qos": q}]
+        with self.assertRaisesRegex(ScenarioError, "needs every app in one domain"):
+            sc(arms=["reactive-central"], apps=two)
 
     def test_policy_must_exist(self):
         with self.assertRaisesRegex(ScenarioError, "agent/policies/nope.py not found"):

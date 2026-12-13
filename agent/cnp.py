@@ -554,9 +554,10 @@ class ContractNet:
         component = request["component"]
         peers = self.useful_peers(request.get("origin"), request.get("tiers"))
         if not peers or self.stopping:
-            if self.peers and not self.stopping:
+            if not self.stopping:      # no_peers: an -isolated arm (help needed, none to ask)
                 self.log("cnp_cfp_skipped", component=component, origin=request.get("origin"),
-                         reason="no_useful_peers", peer_offers=self.peer_offers)
+                         reason="no_useful_peers" if self.peers else "no_peers",
+                         peer_offers=self.peer_offers)
             return None
         conv = f"{self.agent.name}-{component}-{uuid.uuid4().hex[:8]}"
         started = time.monotonic()

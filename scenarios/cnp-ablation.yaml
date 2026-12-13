@@ -1,9 +1,10 @@
 # Contract Net ablation (journal): two-apps with n=10 and an arm without
 # cooperation. ub1 (edge-1) and hello (edge-2) saturate their edges and compete
 # for fog-1, so the d1 agent often finds no room in its own domain: with Contract
-# Net it borrows fog-2/cloud-1 from the other agents, reactive-isolated (same
-# policy, no PEERS/OFFER_NODES) can only use d1's nodes. The run's seed drives
-# the load of both apps.
+# Net it borrows fog-2/cloud-1 from the other agents. reactive-isolated (same
+# policy, no peers) can only use d1's nodes; reactive-central (same policy, no
+# Contract Net) is one centralised agent that uses every node without asking
+# (both apps are in d1). The run's seed drives the load of both apps.
 name: cnp-ablation
 topology:
   fogs:
@@ -34,5 +35,5 @@ agents:
     ub1: {priority: 1}
     hello: {priority: 2}
   cloud_agent: true
-arms: [none, reactive, reactive-isolated]
+arms: [none, reactive, reactive-isolated, reactive-central]
 seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
