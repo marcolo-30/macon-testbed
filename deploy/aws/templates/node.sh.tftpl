@@ -1,0 +1,51 @@
+#!/bin/bash
+# MACON continuum on AWS: node ${node_name} (k3s agent; EC2 user data, runs once as root).
+# Log: /var/log/macon-init.log
+set -euo pipefail
+exec > >(tee -a /var/log/macon-init.log) 2>&1
+echo "macon-init: start $(date -u +%FT%TZ)"
+
+mkdir -p /etc/rancher/k3s /etc/macon
+cat > /etc/rancher/k3s/registries.yaml <<'REG'
+${registries_yaml}
+REG
+
+%{ if emulate_latency ~}
+# Per-link netem (design link profiles), re-applied at every boot by a systemd unit
+cat > /usr/local/sbin/macon-netem <<'NETEM'
+${netem_script}
+NETEM
+chmod 755 /usr/local/sbin/macon-netem
+echo '${netem_specs}' > /etc/macon/netem.specs
+# sch_netem lives in linux-modules-extra on some Ubuntu kernels
+if ! modprobe sch_netem 2>/dev/null; then
+  apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-modules-extra-$(uname -r)" || true
+  modprobe sch_netem
+fi
+cat > /etc/systemd/system/macon-netem.service <<'UNIT'
+[Unit]
+Description=MACON per-link network emulation (tc netem)
+Wants=network-online.target
+After=network-online.target
+Before=k3s-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/macon-netem apply
+ExecStop=/usr/local/sbin/macon-netem clear
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now macon-netem.service
+%{ endif ~}
+
+# Join the cluster; the node name is the logical name and the continuum/* labels
+# are set at registration (the k8s node is named ${node_name})
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${k3s_version}' K3S_URL='https://${server_ip}:6443' K3S_TOKEN='${k3s_token}' sh -s - agent \
+  --node-name '${node_name}' \
+  --node-ip '${node_ip}' \
+  ${node_labels}
+echo "macon-init: done $(date -u +%FT%TZ)"

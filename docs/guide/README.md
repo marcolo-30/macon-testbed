@@ -30,6 +30,7 @@ Read the files in this order. Each one builds on the one before.
 | [01-install.md](01-install.md) | What the testbed is, and how to install the tools it needs. |
 | [02-first-run.md](02-first-run.md) | Bring the testbed up, check it, tour Grafana, run your first experiment with `scenarios/byoa-hello.yaml`, read the results, stop and clean up. |
 | [03-customize.md](03-customize.md) | Change the experiment: scenario files, node and link profiles, loads, your own app, the policies, and how to write a policy. |
+| [04-cloud.md](04-cloud.md) | Run on real machines: your own Kubernetes cluster (for example k3s on Raspberry Pis) or a continuum on AWS (`deploy/aws/`, not run by the maintainers). |
 | [glossary.md](glossary.md) | Short definitions of every term the docs use. |
 | [faq.md](faq.md) | Common questions and problems, with answers. |
 
