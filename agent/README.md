@@ -301,8 +301,8 @@ Prosody, ...): the agent always logs in, and several agents negotiate nodes
 over it (Contract Net). Nothing is published to PyPI or a registry yet: build
 from this directory.
 
-**Install** (Python 3.11+, tested with 3.12; the pinned spade 4.1.4 does not
-install on Python 3.14.1 or later):
+**Install** (Python 3.11 to 3.14, tested with 3.12; spade 4.3.0 uses upstream
+`slixmpp`, which has Linux arm64 wheels, so it installs on a Raspberry Pi):
 
 ```bash
 pip install ./agent              # or: python -m build agent/ && pip install agent/dist/*.whl

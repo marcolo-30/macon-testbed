@@ -22,8 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # agent: amd64 only: slixmpp_multiplatform (a SPADE dependency) has no linux/arm64 wheel or sdist
-          - {name: agent, context: agent, dockerfile: agent/Dockerfile, platforms: linux/amd64}
+          - {name: agent, context: agent, dockerfile: agent/Dockerfile}
           - {name: netprobe, context: tools/netprobe, dockerfile: tools/netprobe/Dockerfile}
           - {name: qos-app, context: apps/qos-app, dockerfile: apps/qos-app/Dockerfile}
           - {name: ubench, context: apps/ubench, dockerfile: apps/ubench/Dockerfile}

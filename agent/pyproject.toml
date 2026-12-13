@@ -27,7 +27,7 @@ classifiers = [
 ]
 # Direct dependencies, pinned as in requirements.txt (the full freeze used by the image).
 dependencies = [
-  "spade==4.1.4",
+  "spade==4.3.0",
   "greenlet==3.5.6",
   "kubernetes==37.0.3",
   "httpx==0.29.0",

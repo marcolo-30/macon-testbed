@@ -447,7 +447,7 @@ In this repo: the `qos:` block of an app in a scenario.
 **SPADE**
 A Python framework to write multi-agent systems. SPADE agents talk to each
 other over XMPP. The MACON agent is built with it.
-In this repo: `agent/agent.py`; tested with SPADE 4.1.4.
+In this repo: `agent/agent.py`; tested with SPADE 4.3.0.
 
 **Stall**
 A period when the whole testbed stopped, usually because the computer went to
