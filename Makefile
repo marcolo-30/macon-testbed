@@ -93,11 +93,10 @@ snapshot:      ## Prometheus snapshot for an experiment: make snapshot RUN=exp00
 apps-up:       ## Deploy the QoS app (needs the cluster)
 	@k3d cluster list continuum >/dev/null 2>&1 || { echo "Cluster 'continuum' not found: run 'make cluster-up' first"; exit 1; }
 	@KUBECONFIG=infra/.generated/kubeconfig-continuum.yaml kubectl wait --for=condition=Ready nodes --all --timeout=120s
-	terraform -chdir=workloads init -input=false
-	terraform -chdir=workloads apply -auto-approve -input=false
+	python3 -m macon.workloads up
 
 apps-down:     ## Remove the applications (the cluster stays)
-	terraform -chdir=workloads destroy -auto-approve -input=false
+	python3 -m macon.workloads down
 
 load-run:      ## k6 load from a profile: make load-run PROFILE=mixed SEED=3 [RUN=exp001] (default: ramp, seed 1)
 	@./scripts/load-run.sh

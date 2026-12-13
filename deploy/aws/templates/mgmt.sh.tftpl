@@ -1,0 +1,60 @@
+#!/bin/bash
+# MACON management VM on AWS (EC2 user data, runs once as root): Docker, this
+# repository at ${git_ref}, its compose.yaml (ejabberd, OTel Collector,
+# Prometheus, Grafana, Loki, Alloy), an image registry for the cluster, kubectl
+# and the macon CLI. Log: /var/log/macon-init.log
+set -euo pipefail
+exec > >(tee -a /var/log/macon-init.log) 2>&1
+echo "macon-init: start $(date -u +%FT%TZ)"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+# qemu-user-static: build arm64 images for the nodes on this x86_64 VM (docker buildx)
+apt-get install -y -q docker.io docker-compose-v2 docker-buildx git make curl python3-venv qemu-user-static
+
+# The cluster pulls from this registry over plain HTTP (private subnet only)
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{"insecure-registries": ["${registry}"]}
+JSON
+systemctl restart docker
+usermod -aG docker ubuntu
+
+# kubectl matching the k3s version, checked against its published SHA-256
+cd /tmp
+curl -fsSLO "https://dl.k8s.io/release/${kubectl_version}/bin/linux/${kubectl_arch}/kubectl"
+curl -fsSLO "https://dl.k8s.io/release/${kubectl_version}/bin/linux/${kubectl_arch}/kubectl.sha256"
+echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+install -m 0755 kubectl /usr/local/bin/kubectl
+rm -f kubectl kubectl.sha256
+
+# The testbed at the requested ref
+git clone '${repo_url}' /opt/macon-testbed
+cd /opt/macon-testbed
+git checkout '${git_ref}'
+
+# Secrets: only in this file (mode 600) and in the Terraform state / user data
+umask 077
+cat > .env <<'ENV'
+XMPP_DOMAIN=${xmpp_domain}
+XMPP_ADMIN_USER=admin
+XMPP_ADMIN_PASS=${xmpp_admin_password}
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=${grafana_admin_password}
+AGENT_UID=1000
+AGENT_GID=1000
+ENV
+umask 022
+chown -R ubuntu:ubuntu /opt/macon-testbed
+
+# macon CLI (python3 -m macon) with its pinned requirements
+sudo -u ubuntu python3 -m venv /opt/macon-testbed/.venv
+sudo -u ubuntu /opt/macon-testbed/.venv/bin/pip install -q -r /opt/macon-testbed/macon/requirements.txt
+
+# Image registry for the cluster: images tagged ${registry}/<name>:<tag>
+docker run -d --name macon-registry --restart unless-stopped -p 5000:5000 \
+  -v macon-registry:/var/lib/registry '${registry_image}'
+
+# Management plane
+sudo -u ubuntu docker compose --project-directory /opt/macon-testbed up -d --build
+echo "macon-init: done $(date -u +%FT%TZ)"

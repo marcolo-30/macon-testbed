@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write the MACON agent kubeconfig (ServiceAccount token, least privilege).
-# Called by workloads/main.tf after applying k8s/apps/macon-agent-rbac.yaml.
+# Called by macon/workloads.py (make apps-up) after applying k8s/apps/macon-agent-rbac.yaml.
 #   $1 admin kubeconfig   $2 output file   $3 namespace of the ServiceAccount (default apps;
 #   scripts/mas-agents.sh passes hosp-a / hosp-b)
 # The API address is the one reachable from the macon_default network.

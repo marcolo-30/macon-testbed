@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>MACON: edge-fog-cloud continuum testbed architecture</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#12305a"/></marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2541b"/></marker>
+    <style>
+      .box{fill:#fff;stroke:#b6c6da;stroke-width:1.5}
+      .t{fill:#12305a;font-size:22px;font-weight:600}
+      .s{fill:#3d5573;font-size:16px}
+      .xs{fill:#3d5573;font-size:14px}
+      .lab{fill:#12305a;font-size:16px}
+      .metric{stroke:#12305a;stroke-width:2.2;fill:none}
+      .msg{stroke:#12305a;stroke-width:2;fill:none;stroke-dasharray:8 6}
+      .link{stroke:#9aa5b1;stroke-width:2;fill:none}
+      .node{fill:#fff;stroke:#7fa3c9;stroke-width:1.5}
+      .agent{fill:#e3eeff;stroke:#7fa3c9;stroke-width:1}
+    </style>
+  </defs>
+  <rect width="1600" height="900" fill="#fff"/>
+  <text x="800" y="52" text-anchor="middle" fill="#12305a" font-size="36" font-weight="700">MACON: Edge-Fog-Cloud Continuum Testbed</text>
+
+  <!-- management plane -->
+  <rect x="30" y="85" width="660" height="715" rx="18" fill="#f3f8fe" stroke="#9cc0e8" stroke-width="2"/>
+  <path d="M30,103 a18,18 0 0 1 18,-18 h624 a18,18 0 0 1 18,18 v62 h-660 z" fill="#d9e9fb"/>
+  <text x="360" y="125" text-anchor="middle" fill="#12305a" font-size="28" font-weight="700">MANAGEMENT PLANE</text>
+  <text x="360" y="153" text-anchor="middle" class="s" font-size="19">docker compose</text>
+
+  <rect class="box" x="60" y="195" width="600" height="70" rx="10"/>
+  <text x="360" y="238" text-anchor="middle" class="t">XMPP (ejabberd)</text>
+
+  <rect class="box" x="60" y="300" width="180" height="90" rx="10"/>
+  <text x="150" y="341" text-anchor="middle" class="t">OTel</text><text x="150" y="368" text-anchor="middle" class="t">Collector</text>
+  <rect class="box" x="270" y="300" width="180" height="90" rx="10"/>
+  <text x="360" y="352" text-anchor="middle" class="t">Prometheus</text>
+  <rect class="box" x="480" y="300" width="180" height="90" rx="10"/>
+  <text x="570" y="352" text-anchor="middle" class="t">Grafana</text>
+  <path class="metric" d="M240,345 H266" marker-end="url(#a)"/>
+  <path class="metric" d="M450,345 H476" marker-end="url(#a)"/>
+
+  <rect class="box" x="60" y="440" width="270" height="80" rx="10"/>
+  <text x="195" y="488" text-anchor="middle" class="t">Alloy</text>
+  <rect class="box" x="390" y="440" width="270" height="80" rx="10"/>
+  <text x="525" y="477" text-anchor="middle" class="t">Loki</text><text x="525" y="503" text-anchor="middle" class="xs">agent events</text>
+  <path class="metric" d="M330,480 H386" marker-end="url(#a)"/>
+
+  <rect class="box" x="60" y="590" width="270" height="80" rx="10"/>
+  <text x="195" y="627" text-anchor="middle" class="t">./results</text><text x="195" y="653" text-anchor="middle" class="xs">experiment output</text>
+  <path class="metric" d="M195,590 V524" marker-end="url(#a)"/>
+  <text x="207" y="562" class="xs">events.jsonl</text>
+
+  <rect class="box" x="390" y="590" width="270" height="80" rx="10"/>
+  <text x="525" y="627" text-anchor="middle" class="t">macon CLI</text><text x="525" y="653" text-anchor="middle" class="xs">scenario → cluster, apps, agents</text>
+
+  <!-- plane under test -->
+  <rect x="900" y="85" width="670" height="715" rx="18" fill="#f1fbfa" stroke="#8fd3cf" stroke-width="2"/>
+  <path d="M900,103 a18,18 0 0 1 18,-18 h634 a18,18 0 0 1 18,18 v62 h-670 z" fill="#d3f0ee"/>
+  <text x="1235" y="125" text-anchor="middle" fill="#12305a" font-size="28" font-weight="700">PLANE UNDER TEST</text>
+  <text x="1235" y="153" text-anchor="middle" class="s" font-size="19">k3d + macon (Python)</text>
+
+  <rect x="922" y="300" width="300" height="380" rx="14" fill="#e3f0fd" stroke="#a9c8ea" stroke-dasharray="5 4"/>
+  <text x="1072" y="324" text-anchor="middle" class="s">domain d1</text>
+  <rect x="1250" y="300" width="300" height="380" rx="14" fill="#e2f5f3" stroke="#93d0cb" stroke-dasharray="5 4"/>
+  <text x="1400" y="324" text-anchor="middle" class="s">domain d2</text>
+
+  <!-- network links -->
+  <path class="link" d="M1200,262 L1110,345"/>
+  <path class="link" d="M1270,262 L1360,345"/>
+  <path class="link" d="M1160,372 H1310"/>
+  <text x="1235" y="362" text-anchor="middle" class="xs">fog-fog link</text>
+  <path class="link" d="M1050,420 L1000,525"/>
+  <path class="link" d="M1100,420 L1150,525"/>
+  <path class="link" d="M1380,420 L1330,525"/>
+  <path class="link" d="M1430,420 L1480,525"/>
+
+  <!-- nodes -->
+  <rect class="node" x="1140" y="185" width="190" height="80" rx="10"/>
+  <text x="1235" y="215" text-anchor="middle" class="t">cloud-1</text>
+  <rect class="agent" x="1165" y="228" width="140" height="26" rx="13"/><text x="1235" y="246" text-anchor="middle" class="xs">agent-cloud-1</text>
+
+  <rect class="node" x="990" y="340" width="170" height="80" rx="10"/>
+  <text x="1075" y="370" text-anchor="middle" class="t">fog-1</text>
+  <rect class="agent" x="1025" y="383" width="100" height="26" rx="13"/><text x="1075" y="401" text-anchor="middle" class="xs">agent-d1</text>
+  <rect class="node" x="1310" y="340" width="170" height="80" rx="10"/>
+  <text x="1395" y="370" text-anchor="middle" class="t">fog-2</text>
+  <rect class="agent" x="1345" y="383" width="100" height="26" rx="13"/><text x="1395" y="401" text-anchor="middle" class="xs">agent-d2</text>
+
+  <rect class="node" x="940" y="525" width="120" height="56" rx="10"/><text x="1000" y="560" text-anchor="middle" class="t" font-size="20">edge-1</text>
+  <rect class="node" x="1090" y="525" width="120" height="56" rx="10"/><text x="1150" y="560" text-anchor="middle" class="t" font-size="20">edge-2</text>
+  <rect class="node" x="1270" y="525" width="120" height="56" rx="10"/><text x="1330" y="560" text-anchor="middle" class="t" font-size="20">edge-3</text>
+  <rect class="node" x="1420" y="525" width="120" height="56" rx="10"/><text x="1480" y="560" text-anchor="middle" class="t" font-size="20">edge-4</text>
+
+  <!-- app on edge-1 -->
+  <g transform="translate(985,596)" fill="#cfe2fb" stroke="#2f6fb3" stroke-width="1.5">
+    <rect x="9" y="0" width="12" height="10" rx="2"/><rect x="0" y="20" width="12" height="10" rx="2"/><rect x="18" y="20" width="12" height="10" rx="2"/>
+    <path d="M15,10 V15 M6,15 H24 M6,15 V20 M24,15 V20" fill="none"/>
+  </g>
+  <text x="945" y="650" class="xs">app (µBench / your container)</text>
+
+  <!-- migration (Execute) -->
+  <path d="M942,548 C895,520 900,420 986,392" stroke="#c2541b" stroke-width="2.4" fill="none" marker-end="url(#m)"/>
+  <text x="930" y="455" class="xs" fill="#c2541b"><tspan x="928" fill="#c2541b">migrate</tspan><tspan x="928" dy="17" fill="#c2541b">(Execute)</tspan></text>
+
+  <!-- Contract Net -->
+  <path d="M1110,424 C1170,505 1300,505 1360,424" stroke="#12305a" stroke-width="2" fill="none" stroke-dasharray="8 6" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="1235" y="446" text-anchor="middle" class="xs">Contract Net</text><text x="1235" y="463" text-anchor="middle" class="xs">(borrow a node)</text>
+
+  <!-- observability bar -->
+  <rect x="922" y="700" width="628" height="40" rx="8" fill="#d3f0ee" stroke="#8fd3cf"/>
+  <text x="1236" y="726" text-anchor="middle" class="lab">OTel agent + netprobe on every node</text>
+  <text x="1236" y="768" text-anchor="middle" class="xs" font-style="italic">per-node CPU/memory limits · emulated link latency (netem)</text>
+
+  <!-- between planes -->
+  <path class="msg" d="M664,230 H1136" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="msg" d="M880,230 V284 H1465"/>
+  <path class="msg" d="M1020,284 V336" marker-end="url(#a)"/>
+  <path class="msg" d="M1465,284 V336" marker-end="url(#a)"/>
+  <text x="795" y="218" text-anchor="middle" class="lab">agent messages</text>
+
+  <path class="metric" d="M360,390 V405 H986" marker-end="url(#a)"/>
+  <text x="795" y="428" text-anchor="middle" class="lab">QoS, CPU, latency</text><text x="795" y="447" text-anchor="middle" class="xs">(Monitor)</text>
+
+  <path class="metric" d="M922,720 H860 V835 H44 V345 H56" marker-end="url(#a)"/>
+  <text x="450" y="826" text-anchor="middle" class="lab">OTLP metrics</text>
+
+  <path class="metric" d="M660,630 H880 V611 H978" marker-end="url(#a)" stroke-dasharray="2 5"/>
+  <text x="780" y="600" text-anchor="middle" class="xs">deploy</text><text x="780" y="617" text-anchor="middle" class="xs">(Kubernetes API)</text>
+
+  <!-- legend -->
+  <g transform="translate(940,850)">
+    <rect x="-20" y="-22" width="640" height="40" rx="8" fill="#fff" stroke="#c9d5e3"/>
+    <path class="metric" d="M0,0 H40"/><text x="48" y="5" class="xs">metrics</text>
+    <path class="msg" d="M125,0 H165"/><text x="173" y="5" class="xs">messages</text>
+    <path class="link" d="M260,0 H300"/><text x="308" y="5" class="xs">network link</text>
+    <path d="M405,0 H440" stroke="#c2541b" stroke-width="2.4" marker-end="url(#m)"/><text x="448" y="5" class="xs">migration</text>
+    <path class="metric" d="M535,0 H565" stroke-dasharray="2 5"/><text x="572" y="5" class="xs">API</text>
+  </g>
+</svg>
