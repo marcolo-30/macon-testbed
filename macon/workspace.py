@@ -185,7 +185,12 @@ class Stack:
             kw.update(capture_output=True)
         elif quiet:
             kw.update(stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        p = self.run(cmd, **kw)
+        if quiet:
+            from macon import progress
+            with progress.activity(*progress.describe(cmd)):
+                p = self.run(cmd, **kw)
+        else:
+            p = self.run(cmd, **kw)
         if check and p.returncode != 0:
             if quiet:
                 proc.show_tail(cmd, p.returncode, getattr(p, "stdout", ""))
@@ -216,7 +221,6 @@ class Stack:
     def up(self, scenario=None, yes=False, cluster=True):
         self.log(f"--- management plane (docker compose, project {PROJECT}, in {self.ws})")
         (self.ws / "results").mkdir(exist_ok=True)
-        self.log("    docker compose up -d (the first time it downloads the images: a few minutes)")
         self.compose("up", "-d")
         self.bootstrap()
         if cluster and scenario is not None:

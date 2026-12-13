@@ -37,7 +37,9 @@ def run(cmd, check=True, input=None, **kw):
     on failure when check (after showing the output's tail, when quiet)."""
     if verbose():
         return subprocess.run(cmd, check=check, input=input, text=True, **kw)
-    p = subprocess.run(cmd, input=input, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+    from macon import progress
+    with progress.activity(*progress.describe(cmd)):       # a spinner on a terminal (macon/progress.py)
+        p = subprocess.run(cmd, input=input, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
     if check and p.returncode != 0:
         show_tail(cmd, p.returncode, p.stdout)
         raise subprocess.CalledProcessError(p.returncode, cmd, output=p.stdout)

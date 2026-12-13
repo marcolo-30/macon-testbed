@@ -129,16 +129,28 @@ class Kube:
                 return "failed"
         return "running"
 
-    def wait_jobs(self, jobs, timeout_s, poll_s=10):
-        """Wait until every (ns, name) Job is complete or failed. Returns {job: state}."""
+    def wait_jobs(self, jobs, timeout_s, poll_s=10, expected_s=None, label="load"):
+        """Wait until every (ns, name) Job is complete or failed. Returns {job: state}.
+        expected_s: the planned length, shown as a progress bar (macon/progress.py)."""
         if self.dry_run or not jobs:
             return {f"{ns}/{n}": "dry-run" for ns, n in jobs}
-        deadline = time.monotonic() + timeout_s
-        while True:
-            states = {f"{ns}/{n}": self.job_state(ns, n) for ns, n in jobs}
-            if all(s != "running" for s in states.values()) or time.monotonic() > deadline:
-                return states
-            time.sleep(poll_s)
+        from macon import progress
+        bar = progress.Bar(label, expected_s) if expected_s else None
+        start = time.monotonic()
+        deadline = start + timeout_s
+        try:
+            while True:
+                states = {f"{ns}/{n}": self.job_state(ns, n) for ns, n in jobs}
+                if all(s != "running" for s in states.values()) or time.monotonic() > deadline:
+                    return states
+                next_poll = time.monotonic() + poll_s
+                while time.monotonic() < next_poll:
+                    if bar:
+                        bar.update(time.monotonic() - start)
+                    time.sleep(min(1.0, max(0.0, next_poll - time.monotonic())))
+        finally:
+            if bar:
+                bar.close()
 
     def logs(self, ns, target):
         p = self.run(["-n", ns, "logs", target, "--all-containers", "--tail=-1"], check=False)

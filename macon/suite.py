@@ -570,8 +570,8 @@ def run(suite, yes=False, out=print, skip_selftest=False):
             out("\nABORTED: the self-test FAILed (above). Fix it, or re-run with --yes to let it fix the "
                 "cluster and remove leftovers.")
             return 1
-    for step in suite["steps"]:
-        out(f"\n=========== step {step}: {WHAT[step]}")
+    for k, step in enumerate(suite["steps"], 1):
+        out(f"\n=========== step [{k}/{len(suite['steps'])}] {step}: {WHAT[step]}")
         if finished_step(suite, step):
             out("    already done")
         elif step == "train":

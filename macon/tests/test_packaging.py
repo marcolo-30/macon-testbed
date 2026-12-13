@@ -128,7 +128,7 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertTrue(any(l.startswith("WARN  k3d: k3d version v5.8.3 (tested: v5.9.0)") for l in lines))
         self.assertIn("PASS  kubectl: Client Version: v1.36.1", lines)
-        self.assertTrue(any("macon tools install k3d" in l for l in lines))
+        self.assertTrue(any("`macon setup` installs v5.9.0" in l for l in lines))
 
     def test_buildx_missing_is_a_warning(self):
         d, code, lines, _ = self.doctor({"docker info": (0, "29.0 16 17179869184"),

@@ -202,6 +202,11 @@ def cmd_tools(args):
         return 1
 
 
+def cmd_setup(args):
+    from macon import hostsetup
+    return hostsetup.main(yes=args.yes, dry_run=args.dry_run)
+
+
 def cmd_init(args):
     from macon import workspace
     workspace.init(args.dir)
@@ -236,7 +241,7 @@ def cmd_stack(args):
 
 
 # Commands that take no scenario: fn(args)
-NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite", "tools")
+NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite", "tools", "setup")
 
 
 def parser():
@@ -249,6 +254,11 @@ def parser():
 
     s = sub.add_parser("doctor", help="check the prerequisites (PASS / WARN / FAIL; exit 1 on FAIL)")
     s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("setup", help="check this machine and install what is missing: Docker, compose, "
+                                     "k3d, kubectl, buildx (asks first; sudo only for system packages)")
+    s.add_argument("--yes", action="store_true", help="do not ask")
+    s.add_argument("--dry-run", action="store_true", help="only show what it would install")
+    s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("tools", help="install the pinned k3d, kubectl and docker buildx without sudo "
                                      "(install | status)")
     s.add_argument("action", choices=("install", "status"))

@@ -50,7 +50,7 @@ class FakeKube:
     def rollout_restart(self, ns, name, timeout_s=300):
         self.calls.append(("restart", ns, name))
 
-    def wait_jobs(self, jobs, timeout_s, poll_s=10):
+    def wait_jobs(self, jobs, timeout_s, poll_s=10, expected_s=None, label="load"):
         return {f"{ns}/{n}": "complete" for ns, n in jobs}
 
     def logs(self, ns, target):

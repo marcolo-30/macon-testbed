@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import yaml
 
 import macon
-from macon import health, infra, leftovers, plugins, topology
+from macon import health, infra, leftovers, plugins, progress, topology
 from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
 from macon import paths
@@ -323,7 +323,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         apps_reset(scenario, kube, run, log)
         if settle_s and not kube.dry_run:
             log(f"    settling {settle_s}s")
-            time.sleep(settle_s)
+            progress.wait("settling", settle_s)
         if arm == "cloud":
             place_on_cloud(scenario, kube, log)
         agents = agents_up(scenario, kube, arm, run, log=log)
@@ -353,13 +353,14 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         save()
 
         # 3. wait for the load, then let the system recover
-        timeout = int(load_duration_s(scenario, seed) * 1.5) + 600
-        log(f"    waiting for {len(jobs)} load job(s) (timeout {timeout}s)")
-        manifest["jobs"] = kube.wait_jobs(jobs, timeout)
+        expected = load_duration_s(scenario, seed)
+        timeout = int(expected * 1.5) + 600
+        log(f"    waiting for {len(jobs)} load job(s): about {progress.fmt(expected)} (timeout {timeout}s)")
+        manifest["jobs"] = kube.wait_jobs(jobs, timeout, expected_s=expected)
         manifest["times"]["load_end"] = _now()
         log(f"    jobs: {manifest['jobs']}; recovery {post_s}s")
         if post_s and not kube.dry_run:
-            time.sleep(post_s)
+            progress.wait("recovery", post_s)
 
         # 4. collect
         log("--- collect")
@@ -456,8 +457,13 @@ def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=
                            + "; ".join(leftovers.describe(i) for i in left))
     log(f"=== {scenario['name']}: {len(runs)} run(s) = arms {scenario['arms']} x seeds {scenario['seeds']}")
     results = []
+    series_start = time.monotonic()
     for i, (arm, seed, outdir) in enumerate(runs, 1):
-        log(f"\n=== [{i}/{len(runs)}] {os.path.basename(outdir)}")
+        eta = ""
+        if i > 1:           # the average run so far x the runs left (this one included)
+            left = (time.monotonic() - series_start) / (i - 1) * (len(runs) - i + 1)
+            eta = f"  ({int(100 * (i - 1) / len(runs))}% done, about {progress.fmt(left)} left)"
+        log(f"\n=== [{i}/{len(runs)}] {os.path.basename(outdir)}{eta}")
         m = run_one(scenario, kube, arm, seed, outdir, post_s=post_s, settle_s=settle_s, log=log)
         results.append(m)
         if m["status"] == "agents-failed":

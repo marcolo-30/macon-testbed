@@ -286,7 +286,12 @@ def _run(argv, check=True, input=None, capture=True):
     """capture=False streams the output only with `macon -v` (macon/proc.py); quiet,
     a failure shows the output's last lines."""
     stream = not capture and proc.verbose()
-    p = subprocess.run(argv, input=input, text=True, capture_output=not stream)
+    if not capture and not stream:
+        from macon import progress
+        with progress.activity(*progress.describe(argv)):
+            p = subprocess.run(argv, input=input, text=True, capture_output=True)
+    else:
+        p = subprocess.run(argv, input=input, text=True, capture_output=not stream)
     if check and p.returncode != 0:
         if not capture and not stream:
             proc.show_tail(argv, p.returncode, (p.stdout or "") + (p.stderr or ""))

@@ -139,8 +139,12 @@ class SelfTest:
             return True
         return self.ask(f"{question} [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí")
 
+    PHASES = 8
+
     def phase(self, title):
-        self.out(f"\n== {title}")
+        """"3. management plane" -> "== [3/8] management plane" (where the self-test is)."""
+        num, _, rest = title.partition(". ")
+        self.out(f"\n== [{num}/{self.PHASES}] {rest}" if num.isdigit() else f"\n== {title}")
 
     # --- phases ------------------------------------------------------------------
     def prerequisites(self):
