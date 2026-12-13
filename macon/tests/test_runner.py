@@ -131,6 +131,33 @@ class RunLoop(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "already exist"):
                 runner.run(sc, post_s=0, settle_s=0, log=lambda *a: None)
 
+    def test_failed_agents_stop_the_series(self):
+        sc = scenario.load(REPO / "scenarios" / "example.yaml")
+        sc["seeds"] = [1, 2]
+        live = {f"k3d-continuum-agent-{i}": {"name": n["name"], "tier": n["tier"], "parent": n["parent"] or ""}
+                for i, n in enumerate(sc["nodes"])}
+        kube = FakeKube(live)
+        agents_mod, seen = fake_agents(), []
+        agents_mod.collect = lambda sc, run, outdir: {}
+        agents_mod.check = lambda sc, names, counts: seen.append((names, counts)) or [
+            "agent-d1: no events (never logged in to XMPP? see agent-d1/agent.log)"]
+        mods = {"macon.apps.ubench": fake_app(), "macon.agents": agents_mod}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, mods), \
+                mock.patch.dict(os.environ, {"MACON_RESULTS_DIR": tmp}), \
+                mock.patch.object(runner, "Kube", lambda dry_run, log: kube), \
+                mock.patch.object(runner, "_git", lambda: {"sha": "abc", "dirty": False}):
+            plugins._warned.clear()
+            with self.assertRaisesRegex(RuntimeError, "agents failed in example-reactive-s1: agent-d1: no events"):
+                runner.run(sc, post_s=0, settle_s=0, log=lambda *a: None)
+            self.assertEqual(seen, [(["agent-d1"], {})])          # checked once, then stopped
+            m = json.loads((Path(tmp) / "example-reactive-s1" / "manifest.json").read_text())
+            self.assertEqual(m["status"], "agents-failed")
+            self.assertEqual(len(m["agent_problems"]), 1)
+            self.assertIn("end", m["times"])
+            self.assertFalse((Path(tmp) / "example-reactive-s2").exists())
+            # the agents were still removed after the failed run
+            self.assertIn(("delete", "Deployment", "agent-d1"), kube.calls)
+
 
 if __name__ == "__main__":
     unittest.main()

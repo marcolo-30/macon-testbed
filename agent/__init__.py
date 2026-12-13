@@ -13,7 +13,7 @@ it is configured by environment variables (README, "Configuration reference").
 import os
 import sys
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 POLICIES_DIR = os.path.join(PACKAGE_DIR, "policies")   # the bundled policies

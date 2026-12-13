@@ -544,6 +544,38 @@ def collect(scenario, run_id, outdir):
     return {agent: len(events) for agent, events in events_of.items()}
 
 
+def check(scenario, expected, counts):
+    """Problems with the agent pods of a run, after collect(): [] when healthy.
+
+    expected: the agent names deployed for the run; counts: collect()'s events per
+    agent. An agent fails the run if its pod is missing, not running, restarted
+    (its knowledge was lost mid-run), or logged no event: a healthy agent emits
+    cnp_started as soon as it is on XMPP, so none means it never got there."""
+    pods = json.loads(kubectl(["-n", NAMESPACE, "get", "pods", "-l",
+                               f"macon/scenario={scenario['name']}", "-o", "json"],
+                              check=False).stdout or '{"items": []}')["items"]
+    by_agent = {}
+    for pod in pods:
+        agent = pod["metadata"]["labels"].get("macon/agent")
+        if agent:
+            by_agent.setdefault(agent, []).append(pod)
+    problems = []
+    for agent in expected:
+        mine = by_agent.get(agent, [])
+        if not mine:
+            problems.append(f"{agent}: no pod")
+            continue
+        statuses = [c for p in mine for c in p.get("status", {}).get("containerStatuses", [])]
+        restarts = sum(c.get("restartCount", 0) for c in statuses)
+        if restarts:
+            problems.append(f"{agent}: restarted {restarts} time(s) (see {agent}/agent.log)")
+        if not any(p.get("status", {}).get("phase") == "Running" for p in mine):
+            problems.append(f"{agent}: pod not running ({mine[-1].get('status', {}).get('phase')})")
+        if not counts.get(agent):
+            problems.append(f"{agent}: no events (never logged in to XMPP? see {agent}/agent.log)")
+    return problems
+
+
 def delete(scenario, xmpp=True):
     """Remove the scenario's agents: namespace macon-agents, cluster RBAC, the
     Roles in the app namespaces, and (xmpp=True) their XMPP accounts."""

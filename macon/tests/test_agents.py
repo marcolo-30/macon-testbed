@@ -317,5 +317,37 @@ class Collect(unittest.TestCase):
                 self.assertIn("[Monitor] node=fog-1", f.read())
 
 
+class Check(unittest.TestCase):
+    @staticmethod
+    def pod(agent, phase="Running", restarts=0):
+        return {"metadata": {"name": f"{agent}-x", "labels": {"macon/agent": agent}},
+                "status": {"phase": phase, "containerStatuses": [{"restartCount": restarts}]}}
+
+    def problems(self, pods, counts, expected=("agent-d1", "agent-d2")):
+        def fake(args, input=None, check=True):
+            return types.SimpleNamespace(stdout=json.dumps({"items": pods}), returncode=0)
+        with mock.patch.object(agents, "kubectl", fake):
+            return agents.check(SCENARIO, list(expected), counts)
+
+    def test_healthy(self):
+        self.assertEqual(self.problems([self.pod("agent-d1"), self.pod("agent-d2")],
+                                       {"agent-d1": 5, "agent-d2": 1}), [])
+
+    def test_no_events_means_never_on_xmpp(self):
+        p = self.problems([self.pod("agent-d1"), self.pod("agent-d2")], {"agent-d1": 5, "agent-d2": 0})
+        self.assertEqual(len(p), 1)
+        self.assertIn("agent-d2: no events", p[0])
+
+    def test_restarted_missing_and_not_running(self):
+        p = self.problems([self.pod("agent-d1", phase="Pending", restarts=3)], {"agent-d1": 4})
+        self.assertIn("agent-d1: restarted 3 time(s) (see agent-d1/agent.log)", p)
+        self.assertIn("agent-d1: pod not running (Pending)", p)
+        self.assertIn("agent-d2: no pod", p)
+
+    def test_only_expected_agents_are_checked(self):
+        self.assertEqual(self.problems([self.pod("agent-d1"), self.pod("agent-old", restarts=2)],
+                                       {"agent-d1": 1}, expected=("agent-d1",)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

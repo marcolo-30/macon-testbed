@@ -361,9 +361,17 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
                     mod.collect(app, scenario, run, os.path.join(outdir, "apps", app["name"]))
             mod = plugins.agents_module(log)
             if arm != "none" and mod is not None and hasattr(mod, "collect"):
-                mod.collect(scenario, run, outdir)
+                counts = mod.collect(scenario, run, outdir)
+                if hasattr(mod, "check"):
+                    names = [name for _, name in _deployments(agents)]
+                    problems = mod.check(scenario, names, counts or {})
+                    if problems:
+                        manifest["agent_problems"] = problems
+                        for p in problems:
+                            log(f"    [FAIL] agent {p}")
         failed = [j for j, s in manifest["jobs"].items() if s not in ("complete", "dry-run")]
-        manifest["status"] = "load-failed" if failed else "ok"
+        manifest["status"] = ("load-failed" if failed else
+                              "agents-failed" if manifest.get("agent_problems") else "ok")
         if not kube.dry_run:
             manifest["health"] = host_health(manifest, log, prometheus_url=(scenario.get("infra") or {}).get("prometheus_url"))
     except BaseException as e:
@@ -412,5 +420,11 @@ def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=
     results = []
     for i, (arm, seed, outdir) in enumerate(runs, 1):
         log(f"\n=== [{i}/{len(runs)}] {os.path.basename(outdir)}")
-        results.append(run_one(scenario, kube, arm, seed, outdir, post_s=post_s, settle_s=settle_s, log=log))
+        m = run_one(scenario, kube, arm, seed, outdir, post_s=post_s, settle_s=settle_s, log=log)
+        results.append(m)
+        if m["status"] == "agents-failed":
+            # Almost always systematic (a bug, a broken image): stop before the
+            # remaining runs produce more invalid data. `macon report` skips it.
+            raise RuntimeError(f"agents failed in {m['run_id']}: " + "; ".join(m["agent_problems"])
+                               + f" (results kept in {outdir}; fix, move them and re-run)")
     return results
