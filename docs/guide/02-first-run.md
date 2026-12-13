@@ -1,7 +1,7 @@
 # 2. First run: bring the testbed up and run your first experiment
 
 This page assumes you finished [01-install.md](01-install.md): Docker, k3d, kubectl,
-Terraform, make, git, curl and Python 3 with PyYAML are installed, and `make preflight`
+make, git, curl and Python 3 with PyYAML are installed, and `make preflight`
 says `All good.`
 
 Run every command from the repository folder (for example `~/macon-testbed`).
@@ -32,7 +32,7 @@ when it is used.
 | **k3d** | Runs a small Kubernetes cluster *inside* Docker containers on your PC. Each "machine" (node) is a container. |
 | **Node** | One machine of the cluster. Here they are emulated: `edge-1`, `fog-1`, `cloud-1`, ... |
 | **Pod** | The unit Kubernetes runs: one or a few containers together, on one node. |
-| **Terraform** | A tool that creates infrastructure from files (`infra/`, `workloads/`). Here it drives k3d and kubectl. |
+| **Infra backend** | The Python code in `macon/infra/` that creates the cluster. The `k3d` backend (used here) drives k3d, docker and kubectl to build the emulated continuum on your PC. |
 | **Edge / fog / cloud** | Three levels of computers: small devices near the user (edge, 1 CPU), local gateways (fog, 2 CPUs), a data centre (cloud, 4 CPUs). |
 | **Latency, RTT** | The delay of the network. RTT (round-trip time) = time to go to the other node and back, in milliseconds (ms). |
 | **QoS** | Quality of service: here a number from 0 to 1, the share of requests that were answered fast enough. 1 = perfect. |
@@ -90,8 +90,9 @@ whole stack uses about 3.5 GiB.
 > **If it fails**
 > - `make` still says `FOG=1 EDGE_PER_FOG=1`: `local.mk` is not in the repository root,
 >   or a line has a typo. Check with `cat local.mk`.
-> - Every later `make` command reads `local.mk`. If you ever change it, the next
->   `make cluster-up` or `make stack-up` **recreates** the cluster.
+> - Every later `make` command reads `local.mk`. If you ever change the node counts
+>   in it, the next `make cluster-up` or `make stack-up` **recreates** the cluster
+>   (`make cluster-plan` shows it first, without changing anything).
 
 ### 1.2 Create the three layers: `make stack-up`
 
@@ -102,7 +103,7 @@ The testbed has three layers. `make stack-up` creates them in this order:
    the OpenTelemetry Collector (receives metrics), Prometheus (stores them), Grafana
    (draws them), Loki and Alloy (store the agents' event logs). It also creates the XMPP
    accounts (`make bootstrap`).
-2. **Cluster, the plane under test** (`make cluster-up`): Terraform creates a k3d cluster
+2. **Cluster, the plane under test** (`make cluster-up`): the `k3d` infra backend (Python) creates a k3d cluster
    called `continuum` with the 7 workers. Each worker gets a CPU and memory limit
    (edge 1 CPU / 1 GB, fog 2 CPUs / 2 GB, cloud 4 CPUs / 4 GB) and a delay on every network
    link (with `tc netem`, a Linux tool that adds delay, jitter and packet loss). It also
@@ -116,19 +117,23 @@ make stack-up
 ```
 
 It takes about **8-10 minutes** with 7 workers (the first time a bit longer, because
-Docker downloads the images). You will see a lot of Terraform output scrolling by. That
-is normal.
+Docker downloads the images). You will see a lot of output scrolling by. That is normal.
+The cluster step first lists what it will do, one line per change starting with `  - `
+(on a fresh PC: `  - create cluster continuum: 1 server + 7 workers ...`), then prints one
+`--- ...` line per step (`--- k3d cluster create continuum (7 workers)`,
+`--- worker limits and labels`, `--- netem on 7 nodes`, ...).
 
-**What you should see:** at the end, `make stack-up` runs `make status` for you (next
-step). The Terraform parts end with lines like `Apply complete! Resources: ... added`.
+**What you should see:** the cluster step ends with
+`cluster continuum: up to date (kubeconfig ...)`, and at the end `make stack-up` runs
+`make status` for you (next step).
 
 > **If it fails**
 > - `make preflight` fails at the start: a tool is missing or Docker is not running. Go
 >   back to [01-install.md](01-install.md).
 > - `Bind for 0.0.0.0:3000 failed: port is already allocated` (or 9090, 5222, 5280, 4317,
 >   4318): another program uses that port. Stop it and run `make stack-up` again.
-> - A Terraform error about the RAM budget or ceilings: `RAM_BUDGET_MB` in `local.mk` is
->   too small (see 1.1).
+> - `invalid scenario: topology: worker memory ceilings add up to ... MB, above
+>   ram_budget_mb`: `RAM_BUDGET_MB` in `local.mk` is too small (see 1.1).
 > - It stops halfway: run `make stack-up` again. Each step only does what is missing.
 > - On Windows, keep the repository inside WSL (`~/...`), not under `/mnt/c/...`.
 
@@ -392,7 +397,7 @@ python3 -m macon topology scenarios/byoa-hello.yaml
 This applies nothing. **What you should see** (shortened):
 
 ```
-nodes: 7 workers (tier profiles from infra/variables.tf; * = own values; k3d container in brackets)
+nodes: 7 workers (default tier profiles; * = own values; k3d container in brackets)
   edge-1    edge   rpi        1 cpu  1024 MB  parent fog-1  domain d1  [agent-0]
   edge-2    edge   rpi        1 cpu  1024 MB  parent fog-1  domain d1  [agent-1]
   ...
@@ -403,7 +408,7 @@ domains (one agent each):
   d2: fogs fog-2; nodes fog-2, edge-3, edge-4
 clouds: cloud-1 (one monitor-only agent each)
 
-links: 21 (design values from infra/variables.tf; RTT split in half per direction)
+links: 21 (default design values; RTT split in half per direction)
     edge-1 <-> edge-2   edge-edge-same     20 ms  jitter 2 ms  loss 0.5%  100 Mbit/s
     ...
 RAM ceilings: 12288 / 13000 MB budget
@@ -413,10 +418,12 @@ apps:
 agents: policy reactive params {}
 runs: arms ['none', 'reactive'] x seeds [1]
 
-terraform: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000
+infra: backend k3d, k3d cluster continuum (`macon infra plan` previews the changes)
+make: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000
 ```
 
-The last line must match your `local.mk`. Then the scenario uses the cluster you
+"Default" means the design values in `macon/infra/defaults.py`. The last line must match
+your `local.mk`. Then the scenario uses the cluster you
 already have and nothing is recreated.
 
 ### 3.3 Deploy the app: `up --arm none`
@@ -428,8 +435,9 @@ python3 -m macon up scenarios/byoa-hello.yaml --arm none
 `macon up` does three things:
 
 1. **Cluster**: compares the live cluster with the scenario. If they match, it leaves it
-   alone. If they differ, it stops and asks you to add `--yes` (that would recreate the
-   cluster; you do not want it now).
+   alone. If they differ, it lists the changes and stops, asking you to add `--yes`
+   (with a different number of nodes that would recreate the cluster; you do not want
+   it now).
 2. **Apps**: builds the `hello` image, loads it into the cluster and starts `front` and
    `back` in the namespace `app-hello` (a *namespace* is a named folder for Kubernetes
    objects).
@@ -452,8 +460,8 @@ The first time takes a few minutes (image build).
 ```
 
 > **If it fails**
-> - `the live cluster differs from the scenario` and `re-run with --yes`: your cluster
->   does not have the 2/2/1 layout. Check `local.mk` (Step 1.1). Do not add `--yes`
+> - `the cluster differs from the scenario` and `re-run with --yes`: your cluster
+>   does not have the 2/2/1 layout (the lines below that message say what differs). Check `local.mk` (Step 1.1). Do not add `--yes`
 >   unless you want to recreate the cluster (8-10 min).
 > - `Docker network macon_default not found`: the management plane is down. Run `make up`.
 > - `cluster not reachable`: run `make status`; if there is no cluster, `make cluster-up`.
@@ -824,14 +832,18 @@ make netem-reapply
 make verify          # expect RESULT: 35 passed, 0 failed
 ```
 
-**What you should see:** `make netem-reapply` prints `plan: only netem rules (7 nodes)`
-and then Terraform's `Apply complete! ...` line.
+**What you should see:** `make netem-reapply` prints one line per node that lost its
+rules, starting with `  - ` (for example `  - edge-1 (k3d-continuum-agent-0): netem on 6
+links: ...`), and then one line per re-applied node (`    k3d-continuum-agent-0: 6
+links`). If nothing was lost it prints `netem: every node has its rules`.
+`make netem-reapply DRY_RUN=1` only says which nodes miss their rules.
 
 > **If it fails**
-> - `ABORTED: the plan would change more than netem`: the topology in `local.mk` is not
->   the one the cluster was created with. Fix `local.mk`; `netem-reapply` refuses on
->   purpose so it never recreates the cluster.
-> - `no netem resources in the Terraform state`: there is no cluster. Run `make stack-up`.
+> - `ABORTED: the cluster differs from the scenario in more than netem`: the topology in
+>   `local.mk` is not the one the cluster was created with. Fix `local.mk`;
+>   `netem-reapply` refuses on purpose so it never recreates the cluster.
+> - The same message with `create cluster continuum: ...` below it: there is no cluster.
+>   Run `make stack-up`.
 
 ### 5.6 Laptops: do not let the PC sleep during runs
 

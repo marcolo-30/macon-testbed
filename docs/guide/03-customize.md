@@ -103,7 +103,9 @@ python3 -m macon topology scenarios/my-first.yaml
 **What you should see:** `my-first: valid`, then a preview that starts like this:
 
 ```
-nodes: 7 workers (tier profiles from infra/variables.tf; * = own values; k3d container in brackets)
+scenario my-first (.../scenarios/my-first.yaml)
+
+nodes: 7 workers (default tier profiles; * = own values; k3d container in brackets)
   edge-1    edge   rpi        1 cpu  1024 MB  parent fog-1  domain d1  [agent-0]
   edge-2    edge   rpi        1 cpu  1024 MB  parent fog-1  domain d1  [agent-1]
   edge-3    edge   rpi        1 cpu  1024 MB  parent fog-2  domain d2  [agent-2]
@@ -113,9 +115,16 @@ nodes: 7 workers (tier profiles from infra/variables.tf; * = own values; k3d con
   cloud-1   cloud  vm         4 cpu  4096 MB                           [agent-6]
 ```
 
-and further down the links, `RAM ceilings: 12288 / 13000 MB budget`, and the
-Terraform inputs `FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000`. This is the
-default 7-worker cluster.
+and further down the links, `RAM ceilings: 12288 / 13000 MB budget`, and at
+the end
+
+```
+infra: backend k3d, k3d cluster continuum (`macon infra plan` previews the changes)
+make: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000
+```
+
+This is the default 7-worker cluster: the `make:` line gives the `local.mk`
+values that build exactly the same cluster with `make cluster-up`.
 
 > **If it fails**
 > - `fogs must be numbered from 1 without gaps`: rename your fogs `fog-1`, `fog-2`, ...
@@ -135,7 +144,7 @@ round-trip time (`rtt_ms`), jitter (`jitter_ms`), packet loss (`loss_pct`) and
 bandwidth (`rate_mbit`, 0 = no limit).
 
 Every value is optional. What you leave out keeps the defaults of
-`infra/variables.tf`. You can set values in three places:
+`macon/infra/defaults.py` (the design values of the emulated continuum). You can set values in three places:
 
 | Where | Keys | Applies to |
 |---|---|---|
@@ -224,10 +233,11 @@ values, and the changed links:
     edge-1 <-> cloud-1  cloud-edge         80 ms  jitter 8 ms  loss 0.5%  10 Mbit/s
 ```
 
-The last line now reads `terraform: FOG=2 EDGE_PER_FOG=2 CLOUD=1
-RAM_BUDGET_MB=13000 + TF_VAR_link_profiles, TF_VAR_tier_profiles,
-TF_VAR_workers`. These are the extra Terraform inputs the scenario needs.
-`python3 -m macon tfvars scenarios/my-first.yaml` prints them.
+The `nodes:` and `links:` headers now say `design values from the scenario`,
+and the `make:` line is gone: the four `make` values cannot describe these
+nodes, so this cluster can only be built from the scenario file
+(`python3 -m macon up scenarios/my-first.yaml --yes`, or
+`python3 -m macon infra up scenarios/my-first.yaml` for the cluster alone).
 
 **What happens to a running cluster.** Not every change costs the same:
 
@@ -239,8 +249,13 @@ TF_VAR_workers`. These are the extra Terraform inputs the scenario needs.
 To see what would change before you apply anything:
 
 ```bash
-python3 -m macon plan scenarios/my-first.yaml    # terraform plan, applies nothing
+python3 -m macon plan scenarios/my-first.yaml    # compares with the live cluster, applies nothing
 ```
+
+It prints either `no changes: the cluster matches the scenario`, or one line per
+change, each starting with `  - ` (a label, a CPU or memory limit, the netem
+rules of a node, or `recreate cluster continuum (...)` when the node set
+differs). `make cluster-plan` does the same for the `local.mk` values.
 
 `macon up` changes the cluster only when you add `--yes`. After that, keep using
 the same scenario: a plain `make cluster-up` would put the defaults back. To
@@ -791,8 +806,11 @@ RAM ceilings: 12288 / 13000 MB budget
 ...
 runs: arms ['none', 'reactive', 'proactive'] x seeds [21, 22, 23, 24, 25]
 
-terraform: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000 + TF_VAR_tier_profiles, TF_VAR_workers (see `macon tfvars`)
+infra: backend k3d, k3d cluster continuum (`macon infra plan` previews the changes)
 ```
+
+There is no `make:` line: fog-1 has its own values, so build this cluster from
+the scenario (next block), not with `make cluster-up`.
 
 Preview the cluster change, then run:
 
