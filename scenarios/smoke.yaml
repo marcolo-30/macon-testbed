@@ -1,0 +1,25 @@
+# Smoke test (about 13 min): the whole chain on the current cluster with one run.
+# The SDK example app hello in domain d1, reactive agents, one seed.
+name: smoke
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: hello
+    type: container
+    domain: d1
+    spec: apps/examples/hello.yaml
+    qos: {kind: simple, slo_ms: 300}
+    load: {profile: ramp-burst, seed: 1}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [reactive]
+seeds: [1]
