@@ -54,8 +54,19 @@ else
 fi
 say "      installing macon-testbed==$VERSION (TestPyPI) ..."
 "$VENV/bin/pip" install -q --upgrade pip </dev/null
-"$VENV/bin/pip" install -q --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-    "macon-testbed==$VERSION" </dev/null
+# --no-cache-dir: pip keeps the index page up to 10 min, so a release published after
+# an earlier attempt would look missing; retries cover the CDN catching up after a release.
+ok=""
+for try in 1 2 3 4 5; do
+    if "$VENV/bin/pip" install -q --no-cache-dir --index-url https://test.pypi.org/simple/ \
+        --extra-index-url https://pypi.org/simple/ "macon-testbed==$VERSION" </dev/null; then
+        ok=1
+        break
+    fi
+    [ "$try" -lt 5 ] && say "      not found yet (TestPyPI updates its index for a few minutes after a release); retry $try/4 in 30 s"
+    [ "$try" -lt 5 ] && sleep 30
+done
+[ -n "$ok" ] || die "macon-testbed==$VERSION not found on TestPyPI"
 say "      $("$VENV/bin/macon" --version)"
 
 say "[3/3] macon setup: Docker, compose, k3d, kubectl, buildx"
