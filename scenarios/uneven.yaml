@@ -1,5 +1,5 @@
 # Uneven hierarchy: fog-1 with 2 edges (edge-1, edge-2), fog-2 with 1 edge (edge-3), one cloud.
-# Needs the explicit workers list in Terraform (see `macon tfvars scenarios/uneven.yaml`).
+# Uneven groups are built directly by macon (`macon topology scenarios/uneven.yaml`).
 name: uneven
 topology:
   fogs:

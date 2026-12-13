@@ -405,29 +405,5 @@ class InfraBlock(unittest.TestCase):
             infra.backend("nomad")
 
 
-class DefaultsMatchTerraform(unittest.TestCase):
-    """While infra/variables.tf exists, its defaults must equal macon/infra/defaults.py."""
-
-    TIER = re.compile(r'^\s*(edge|fog|cloud)\s*=\s*\{\s*profile\s*=\s*"([^"]+)"\s*,\s*cpus\s*=\s*([0-9.]+)\s*,'
-                      r'\s*memory_mb\s*=\s*([0-9]+)\s*\}', re.M)
-    LINK = re.compile(r'^\s*"([a-z-]+)"\s*=\s*\{\s*rtt_ms\s*=\s*([0-9.]+)\s*,\s*jitter_ms\s*=\s*([0-9.]+)\s*,'
-                      r'\s*loss_pct\s*=\s*([0-9.]+)\s*(?:,\s*rate_mbit\s*=\s*([0-9.]+)\s*)?\}', re.M)
-
-    def test_same_values(self):
-        tf = REPO / "infra" / "variables.tf"
-        if not tf.exists():
-            self.skipTest("infra/variables.tf deleted")
-        text = tf.read_text()
-        num = (lambda s: int(float(s)) if float(s).is_integer() else float(s))
-        tiers = {m[0]: {"profile": m[1], "cpus": num(m[2]), "memory_mb": int(m[3])} for m in self.TIER.findall(text)}
-        links = {m[0]: {"rtt_ms": num(m[1]), "jitter_ms": num(m[2]), "loss_pct": num(m[3]),
-                        "rate_mbit": num(m[4] or 0)} for m in self.LINK.findall(text)}
-        self.assertEqual(tiers, defaults.TIER_PROFILES)
-        self.assertEqual(links, defaults.LINK_PROFILES)
-        self.assertIn(f"default     = {defaults.RAM_BUDGET_MB}", text)
-        self.assertEqual(topology.tier_profiles(), defaults.TIER_PROFILES)
-        self.assertIsNot(topology.tier_profiles(), defaults.TIER_PROFILES)
-
-
 if __name__ == "__main__":
     unittest.main()

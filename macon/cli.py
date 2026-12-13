@@ -53,21 +53,6 @@ def cmd_topology(sc, args):
     return 0
 
 
-def cmd_tfvars(sc, args):
-    env = topology.tf_env(sc)
-    if args.format == "json":
-        out = {"fog_count": int(env["TF_VAR_fog_count"]), "edges_per_fog": int(env["TF_VAR_edges_per_fog"]),
-               "cloud_count": int(env["TF_VAR_cloud_count"]), "ram_budget_mb": int(env["TF_VAR_ram_budget_mb"])}
-        for k in topology.EXTRA_TF_VARS:
-            if k in env:
-                out[k[len("TF_VAR_"):]] = json.loads(env[k])
-        print(json.dumps(out, indent=1))
-    else:
-        for k, v in env.items():
-            print(f"export {k}='{v}'")
-    return 0
-
-
 def cmd_plan(sc, args):
     """What the infra backend would change to match the scenario (read-only)."""
     changes = infra.of(sc).plan(sc)
@@ -191,8 +176,6 @@ def parser():
     s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     s.add_argument("--window-s", type=int, default=120, help="look back this many seconds (default 120)")
     add("topology", cmd_topology, "preview nodes, domains, links and RAM (applies nothing)")
-    s = add("tfvars", cmd_tfvars, "print the Terraform inputs of infra/ for the scenario")
-    s.add_argument("--format", choices=("env", "json"), default="env")
     add("plan", cmd_plan, "what the infra backend would change in the cluster (applies nothing)")
     s = add("verify", cmd_verify, "make verify against the scenario's nodes, limits and design RTTs (read-only)")
     s.add_argument("--dry-run", action="store_true", help="print the command and its environment only")

@@ -7,9 +7,9 @@ the resolved scenario then carries the effective values, and every function
 here uses them. scripts/verify.sh receives the same values through
 DESIGN_LINKS_JSON / DESIGN_NODES_JSON (verify_env).
 
-The TF_VAR_* helpers (make_vars, extra_env, tf_env) describe the same inputs for
-the legacy Terraform code in infra/ (`macon tfvars`); the cluster itself is
-managed by macon/infra/ now.
+The TF_VAR_* helpers (make_vars, extra_env, tf_env) are a compact, testable
+serialisation of the same inputs (counts, profiles, workers) kept from the
+Terraform era (v0.8 and earlier); the cluster itself is managed by macon/infra/.
 """
 import json
 from pathlib import Path
