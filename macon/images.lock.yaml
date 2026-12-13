@@ -11,32 +11,32 @@
 # digest makes manifests use <repository>:<tag> (or :latest) with a warning.
 agent:
   repository: ghcr.io/marcolo-30/macon-agent
-  tag: "v0.10.4"
-  digest: "sha256:171fa7fbce995504aa7a11c654ad1d3df399224e2c76eedfe195c42456b23a04"
+  tag: "v0.10.6"
+  digest: "sha256:292151721fdce6790d7ae45cdd8968e32ee8bd94075e6ac186edf36b81c16359"
   local: macon-agent:dev
   context: agent
 netprobe:
   repository: ghcr.io/marcolo-30/macon-netprobe
-  tag: "v0.10.4"
-  digest: "sha256:a6de30e4f67c4831292fbdc1f3c04deb2dda86f06747052d0858b7855f796973"
+  tag: "v0.10.6"
+  digest: "sha256:8291b157fc04908531fa03dc3dfbf511df4bdf47acf2f28da2be40b6f4fb1536"
   local: netprobe:dev
   context: tools/netprobe
 qos-app:
   repository: ghcr.io/marcolo-30/macon-qos-app
-  tag: "v0.10.4"
-  digest: "sha256:3e527ae8b1a2fb2102bd76e3bb81fdf69d22238780d73fdb74cd1591fb9549cc"
+  tag: "v0.10.6"
+  digest: "sha256:62505fde80b2c136a00078b780f2ce711696f42ba093f29f43788e423361b3ea"
   local: qos-app:dev
   context: apps/qos-app
 ubench:
   repository: ghcr.io/marcolo-30/macon-ubench
-  tag: "v0.10.4"
-  digest: "sha256:b67f31da4294557010994e80e297177d57d2fed5f90a84c3dbcb874907a20f1e"
+  tag: "v0.10.6"
+  digest: "sha256:5b99be4f6f8725cc2229f0a005ff9db7bd35a98688d3c862e8c58c2578d3586e"
   local: ubench:dev
   context: apps/ubench
 hello:
   repository: ghcr.io/marcolo-30/macon-hello
-  tag: "v0.10.4"
-  digest: "sha256:15819c48c3d75aa3f4d7a27627782861fd9d96b9fe93ee6ed062657c7316cdf0"
+  tag: "v0.10.6"
+  digest: "sha256:78f94044ccca25b3eed1416ec8909aaf7527440b96b9b1a5475d9862cb4c08ce"
   local: hello:dev
   context: apps
   dockerfile: apps/examples/hello/Dockerfile
