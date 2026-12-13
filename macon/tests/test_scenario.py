@@ -45,7 +45,7 @@ class Naming(unittest.TestCase):
 
     def test_resolved_shape(self):
         s = sc()
-        self.assertEqual(set(s), {"name", "topology", "infra", "nodes", "domains", "clouds", "apps", "agents",
+        self.assertEqual(set(s), {"name", "topology", "infra", "images", "nodes", "domains", "clouds", "apps", "agents",
                                   "arms", "seeds", "path"})
         a = s["apps"][0]
         self.assertEqual(set(a), {"name", "type", "domain", "namespace", "spec", "qos", "load", "params"})

@@ -1,7 +1,8 @@
 """Helpers shared by the application renderers (macon/apps/<type>.py).
 
 Every renderer module exposes the same interface (docs/scenario.md, sections 2-4):
-  build(tag=...)                          docker build + k3d image import
+  build(tag=..., scenario=None)           images of the plug-in (macon/images.py: local build +
+                                          k3d image import, or nothing with images.source registry)
   render(app, scenario) -> [yaml docs]    Namespace, ConfigMaps, Deployments, Services
   agent_conf(app, scenario) -> dict       app.conf of the domain agent (agent/app-onco.conf format)
   metrics_conf(app, scenario) -> dict     metrics.conf of the agent (agent/metrics-onco-a.conf format)
@@ -253,7 +254,7 @@ def run(cmd):
 
 def build_image(context, tag, cluster=CLUSTER, dockerfile=None):
     """docker build, then k3d image import (the tag does not change on rebuilds:
-    running Deployments need a rollout restart to pick the new image)."""
-    extra = ["-f", str(REPO / dockerfile)] if dockerfile else []
-    run(["docker", "build", "-t", tag, *extra, str(REPO / context)])
-    run(["k3d", "image", "import", tag, "-c", cluster])
+    running Deployments need a rollout restart to pick the new image).
+    The commands come from macon/images.py (the one place that knows the sources)."""
+    from macon import images
+    images.build_local(tag, context, cluster, dockerfile, runner=lambda cmd: run(cmd))

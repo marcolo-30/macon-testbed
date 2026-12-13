@@ -1,0 +1,104 @@
+# Multi-arch images of the testbed -> GHCR (docs/scenario.md, "Images").
+# One job per entry of macon/images.lock.yaml (keep the matrix in sync with it:
+# macon/tests/test_images.py checks). After a run, fill the lock with
+#   python3 -m macon images lock <tag>
+# (read-only docker buildx imagetools inspect) and commit it.
+name: images
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "image tag to publish (e.g. v0.10.0-rc1)"
+        required: true
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: agent, context: agent, dockerfile: agent/Dockerfile}
+          - {name: netprobe, context: tools/netprobe, dockerfile: tools/netprobe/Dockerfile}
+          - {name: qos-app, context: apps/qos-app, dockerfile: apps/qos-app/Dockerfile}
+          - {name: ubench, context: apps/ubench, dockerfile: apps/ubench/Dockerfile}
+          - {name: hello, context: apps, dockerfile: apps/examples/hello/Dockerfile}
+          - {name: onco-pipeline, context: apps/onco-pipeline, dockerfile: apps/onco-pipeline/Dockerfile}
+    steps:
+      - uses: actions/checkout@v5
+      - name: names
+        id: names
+        env:
+          OWNER: ${{ github.repository_owner }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          owner="${OWNER,,}"                      # GHCR repositories are lower case
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          test -n "$tag"
+          repo="ghcr.io/${owner}/macon-${{ matrix.name }}"
+          tags="${repo}:${tag}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tags="${tags},${repo}:latest"; fi
+          {
+            echo "repo=${repo}"
+            echo "tag=${tag}"
+            echo "tags=${tags}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.names.outputs.tag }}
+      - name: record digest
+        env:
+          REPO: ${{ steps.names.outputs.repo }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          test -n "$DIGEST"
+          mkdir -p digests
+          echo "${REPO}@${DIGEST}" > "digests/${{ matrix.name }}"
+          echo "pushed \`${REPO}@${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: digests/${{ matrix.name }}
+  summary:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - name: job summary
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          {
+            echo "## Pushed images (tag ${tag})"
+            echo
+            echo '```'
+            cat digests/*
+            echo '```'
+            echo
+            echo "Fill macon/images.lock.yaml: \`python3 -m macon images lock ${tag}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

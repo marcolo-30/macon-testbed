@@ -229,6 +229,40 @@ topology:
 
 `ram_budget_mb` is only the emulator's safety limit; make it large enough.
 
+### A.5b Where the images come from
+
+On your PC the images are built and copied into the emulator. A real cluster
+**pulls** them from a registry instead; with `backend: existing` this is the
+default (`images: {source: registry}`), you do not need to write it:
+
+- **MACON's own images** (agent, network probe, `qos-app`, `ubench`) are published
+  by the maintainers to `ghcr.io/marcolo-30/macon-<name>`, for both `amd64` and
+  `arm64` (Raspberry Pis and AWS Graviton are `arm64`). `macon/images.lock.yaml`
+  pins each one by digest. Check what your scenario will use:
+
+  ```bash
+  python3 -m macon images list scenarios/my-cluster.yaml
+  ```
+
+  **What you should see:** lines like `agent  ghcr.io/marcolo-30/macon-agent@sha256:...`.
+  A `[warn] ... no digest` line means that image is not pinned yet (it uses a
+  tag): fine for a try, not for results you publish.
+
+- **Your app's images.** A component with `image:` is pulled as written (pin it
+  by digest). A component with `build:` (like `apps/examples/hello`) must be
+  pushed to a registry you can write to. Log in once, then push:
+
+  ```bash
+  docker login ghcr.io -u <your-github-user>     # a token with write:packages
+  python3 -m macon images push scenarios/my-cluster.yaml --registry ghcr.io/<your-github-user>
+  ```
+
+  It builds for `linux/amd64,linux/arm64` (change it with `--platform`), pushes,
+  and writes the digests to a `.lock.yaml` file next to the app spec (for the
+  hello example, `apps/examples/hello.lock.yaml`). `macon up` uses that file. Make
+  the new package public on GitHub (Packages, Package settings, Change
+  visibility), or the nodes cannot pull it.
+
 ### A.6 Deploy and run
 
 ```bash
@@ -278,10 +312,12 @@ the labels MACON added. **It never deletes the cluster.**
 > - `the cluster does not answer`: see A.1.
 > - Grafana shows no node metrics: the nodes cannot reach port 4317 of the
 >   management machine. Check the firewall and the `collector:` address.
-> - Pods stay in `ImagePullBackOff` or `ErrImageNeverPull`: on the emulator the
->   images are copied into the cluster with `k3d image import`. On a real cluster
->   they must come from a registry the nodes can pull from, and be built for the
->   nodes' CPU (Raspberry Pis and AWS Graviton are `arm64`).
+> - Pods stay in `ImagePullBackOff`: the nodes cannot pull an image. Check that
+>   they reach the registry (`ghcr.io`), that the GHCR packages are public (or
+>   add an image pull secret yourself), and run `python3 -m macon images list
+>   <scenario>` to see which reference each image gets (A.5b).
+> - `ErrImageNeverPull`: the scenario has `images: {source: local}`, which only
+>   works on the emulator. Remove that line (`registry` is the default here).
 
 ### A.7 (Optional) Emulate the design latencies
 
@@ -432,7 +468,7 @@ When you compare results from real machines with results from the emulator:
   the design values. The network probe (`netprobe`) measures what you really get:
   check the `Continuum / Network` dashboard.
 - **Images.** The emulator copies images into the cluster. Real clusters pull them
-  from a registry, built for the right CPU architecture.
+  from a registry (A.5b), as multi-arch images pinned by digest.
 - **Nobody resets your cluster.** `macon down` leaves the cluster as it found it
   (minus what MACON added), but other workloads on the same nodes will disturb your
   measurements. Use dedicated nodes when you can.

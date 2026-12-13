@@ -140,7 +140,7 @@ Nodes are identified by labels, not by container names.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
 - A migration recreates the pod (no live migration); an agent manages every app of its domain and moves one component at a time across them (lowest `agents.per_app` priority, then worst QoS, first).
 - One load generator (k6 on the control plane).
-- The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images must come from a registry: `k3d image import` only exists on the emulator.
+- The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images come from a registry (`images.source: registry`, docs/scenario.md "Images"): the multi-arch GHCR images of `.github/workflows/images.yml`, pinned in `macon/images.lock.yaml` once published (until then the digests are empty and manifests fall back to tags with a warning).
 
 ## 1. Prerequisites
 
