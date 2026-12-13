@@ -220,8 +220,19 @@ class SelfTest:
         self.phase("5. leftovers of earlier runs / other scenarios")
         items = leftovers.find(self.sc, self.kube)
         removable = [i for i in items if i["removable"]]
+        # a locally built image missing on a node (deleted by the kubelet on a full disk): fixable
+        never = [i for i in items if not i["removable"] and i.get("reason") == "ErrImageNeverPull"]
+        repaired = []
+        if never and self.clean and self.confirm(f"import the missing image(s) again and recreate "
+                                                 f"{len(never)} pod(s)?"):
+            repaired = leftovers.repair_never_pull(never, self.sc, self.kube, log=self.out)
         for it in items:
-            if not it["removable"]:
+            if it in repaired:
+                self.add(WARN, leftovers.describe(it), "image imported again and pod recreated; if it happens "
+                                                       "again the disk is nearly full (`macon doctor`)")
+            elif it in never:
+                self.add(FAIL, leftovers.describe(it), "`macon selftest --clean` imports the image again")
+            elif not it["removable"]:
                 self.add(FAIL, leftovers.describe(it), "fix the cause (`kubectl describe pod`); not removed")
         if not removable:
             if not items:

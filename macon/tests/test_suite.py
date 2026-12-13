@@ -24,6 +24,13 @@ def raw(**over):
     return r
 
 
+
+def setUpModule():
+    # the image pre-pull talks to Docker (macon/prepull.py): not in unit tests
+    p = mock.patch("macon.prepull.prepull", return_value=[])
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
 class Env:
     """A temporary workspace and results directory."""
 

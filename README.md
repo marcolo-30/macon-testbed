@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.10.4` (2026-12-13)
+**Current version:** `v0.10.5` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -30,6 +30,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.10.2` | `macon selftest` (every prerequisite, the cluster, leftovers of earlier runs, node memory, the agent's tests, one smoke run; `--clean` fixes what it can); `macon suite` runs the paper's experiments for any application, resumes after a stop and checks each step against the expected pattern ([docs/paper-suite.md](docs/paper-suite.md), [docs/reference-results.md](docs/reference-results.md)); `macon up` / `run` refuse leftovers of other scenarios; the µBench example app `ub1` is now `chain` (model `tree-chain-h30`); the oncology app stays in the repo but is no longer in the package | Done |
 | `v0.10.3` | `macon tools install`: the pinned k3d, kubectl and docker buildx without sudo (sha256 checked, versions in `macon/tools.lock.yaml`), `macon doctor` points to it and warns on untested versions; quiet output by default (docker, k3d and compose only show their last lines when they fail; `macon -v` shows everything); an interrupted cluster creation no longer stops `macon selftest --clean` | Done |
 | `v0.10.4` | `macon setup`: checks the machine and installs what is missing (Docker Engine + compose v2 with apt, the docker group, curl, the tested k3d / kubectl / buildx), asking first; one-line installer `scripts/install.sh` (Python venv package, venv, macon, then `macon setup`); progress on long steps: bars with % for the load, settling and recovery, a counter with the usual duration for cluster creation, image builds and apt, `[i/N]` steps in the self-test and the suite, and the time left in a series of runs | Done |
+| `v0.10.5` | Images are downloaded into the nodes before a series of runs, with a % bar (a fresh machine started its first load 9 min late waiting for the k6 image; a migration to a node without the image would add the download to its recovery time); the load bar is timed from k6's real start and the manifest records it (`times.load_running`); `macon status` shows what the testbed is doing from any terminal; `macon doctor` checks free disk; the kubelet acts on disk pressure only when the disk is almost full (new clusters), and `macon selftest --clean` imports a missing local image again (`ErrImageNeverPull`); progress lines fit the terminal | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.

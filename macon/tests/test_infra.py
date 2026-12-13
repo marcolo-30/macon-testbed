@@ -177,7 +177,7 @@ class Decisions(unittest.TestCase):
 
 
 class Rendering(unittest.TestCase):
-    def test_k3d_config_as_terraform(self):
+    def test_k3d_config(self):
         self.assertEqual(k3d.k3d_config("continuum", "macon_default", 7), """apiVersion: k3d.io/v1alpha5
 kind: Simple
 metadata:
@@ -190,7 +190,16 @@ options:
     extraArgs:
       - arg: --disable=traefik
         nodeFilters: ["server:*"]
+      - arg: "--kubelet-arg=eviction-hard=imagefs.available<2%,nodefs.available<2%"
+        nodeFilters: ["server:*", "agent:*"]
+      - arg: "--kubelet-arg=image-gc-high-threshold=98"
+        nodeFilters: ["server:*", "agent:*"]
+      - arg: "--kubelet-arg=image-gc-low-threshold=95"
+        nodeFilters: ["server:*", "agent:*"]
 """)
+        import yaml
+        cfg = yaml.safe_load(k3d.k3d_config("continuum", "macon_default", 7))
+        self.assertEqual(len(cfg["options"]["k3s"]["extraArgs"]), 4)
 
     def test_desired_workers_order_and_labels(self):
         sc = scenario.load(REPO / "scenarios" / "current-7.yaml")

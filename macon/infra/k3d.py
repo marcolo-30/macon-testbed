@@ -74,8 +74,22 @@ def _fmt(x):
 
 # --- desired state (pure) ------------------------------------------------------
 
+# kubelet disk thresholds. The defaults evict pods below 15 % free image space and
+# delete unused images above 85 % disk use: on a small disk (a 29 GB VM, 80 % used)
+# a run evicted netprobe and deleted its image, imported with `k3d image import`
+# (pullPolicy Never), so the new pod could not start (ErrImageNeverPull). Here a
+# node acts only when the disk is almost full; `macon doctor` warns about free space.
+KUBELET_DISK_ARGS = (
+    "--kubelet-arg=eviction-hard=imagefs.available<2%,nodefs.available<2%",
+    "--kubelet-arg=image-gc-high-threshold=98",
+    "--kubelet-arg=image-gc-low-threshold=95",
+)
+
+
 def k3d_config(cluster, network, agents):
-    """The k3d config file, byte-identical to the one infra/main.tf wrote."""
+    """The k3d config file (the one infra/main.tf wrote, plus the kubelet disk
+    thresholds since v0.10.5; a change here applies to new clusters only)."""
+    disk = "".join(f'      - arg: "{a}"\n        nodeFilters: ["server:*", "agent:*"]\n' for a in KUBELET_DISK_ARGS)
     return (
         "apiVersion: k3d.io/v1alpha5\n"
         "kind: Simple\n"
@@ -89,6 +103,7 @@ def k3d_config(cluster, network, agents):
         "    extraArgs:\n"
         "      - arg: --disable=traefik\n"
         "        nodeFilters: [\"server:*\"]\n"
+        + disk
     )
 
 

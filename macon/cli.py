@@ -202,6 +202,11 @@ def cmd_tools(args):
         return 1
 
 
+def cmd_status(args):
+    from macon import status
+    return status.main()
+
+
 def cmd_setup(args):
     from macon import hostsetup
     return hostsetup.main(yes=args.yes, dry_run=args.dry_run)
@@ -241,7 +246,7 @@ def cmd_stack(args):
 
 
 # Commands that take no scenario: fn(args)
-NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite", "tools", "setup")
+NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite", "tools", "setup", "status")
 
 
 def parser():
@@ -254,6 +259,9 @@ def parser():
 
     s = sub.add_parser("doctor", help="check the prerequisites (PASS / WARN / FAIL; exit 1 on FAIL)")
     s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("status", help="what the testbed is doing now: management plane, nodes, load jobs "
+                                      "(k6's last line), unhealthy pods, agents, latest run (read-only)")
+    s.set_defaults(fn=cmd_status)
     s = sub.add_parser("setup", help="check this machine and install what is missing: Docker, compose, "
                                      "k3d, kubectl, buildx (asks first; sudo only for system packages)")
     s.add_argument("--yes", action="store_true", help="do not ask")

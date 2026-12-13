@@ -105,5 +105,47 @@ class NamespaceLabels(unittest.TestCase):
                          {"app": "app1", "macon/scenario": "hetero-n10", "macon/app": "app1", "macon/domain": "d1"})
 
 
+
+class RepairNeverPull(unittest.TestCase):
+    """ErrImageNeverPull of a macon image (deleted by the kubelet on a full disk): import again."""
+
+    def items(self):
+        return [{"kind": "Pod", "namespace": "observability", "name": "netprobe-x", "removable": False,
+                 "why": "container netprobe: ErrImageNeverPull", "reason": "ErrImageNeverPull",
+                 "image": "netprobe:dev"},
+                {"kind": "Pod", "namespace": "observability", "name": "netprobe-y", "removable": False,
+                 "why": "container netprobe: ErrImageNeverPull", "reason": "ErrImageNeverPull",
+                 "image": "netprobe:dev"},
+                {"kind": "Pod", "namespace": "app-a", "name": "a-1", "removable": False,
+                 "why": "container a: CrashLoopBackOff", "reason": "CrashLoopBackOff", "image": "a:dev"}]
+
+    def setUp(self):
+        self.cmds, self.deleted = [], []
+        self.kube = mock.Mock()
+        self.kube.run.side_effect = lambda args, **kw: self.deleted.append(args[1] + "/" + args[4])
+        self.sc = {"infra": {"backend": "k3d", "cluster_name": "continuum"}}
+
+    def test_imports_once_and_recreates_the_pods(self):
+        done = leftovers.repair_never_pull(self.items(), self.sc, self.kube, log=lambda *_: None,
+                                           run=self.cmds.append, have_image=lambda img: True)
+        self.assertEqual([d["name"] for d in done], ["netprobe-x", "netprobe-y"])
+        self.assertEqual(self.cmds, [["k3d", "image", "import", "netprobe:dev", "-c", "continuum"]])
+        self.assertEqual(self.deleted, ["observability/netprobe-x", "observability/netprobe-y"])
+
+    def test_rebuilds_when_the_host_lost_it_too(self):
+        leftovers.repair_never_pull(self.items()[:1], self.sc, self.kube, log=lambda *_: None,
+                                    run=self.cmds.append, have_image=lambda img: False)
+        self.assertEqual(self.cmds[0][:2], ["docker", "build"])
+        self.assertEqual(self.cmds[1][:3], ["k3d", "image", "import"])
+
+    def test_unknown_image_and_other_backends_are_left(self):
+        it = dict(self.items()[0], image="someone/else:dev")
+        self.assertEqual(leftovers.repair_never_pull([it], self.sc, self.kube, log=lambda *_: None,
+                                                     run=self.cmds.append, have_image=lambda img: False), [])
+        self.assertEqual(leftovers.repair_never_pull(self.items(), {"infra": {"backend": "existing"}}, self.kube,
+                                                     run=self.cmds.append), [])
+        self.assertEqual(self.cmds, [])
+
+
 if __name__ == "__main__":
     unittest.main()

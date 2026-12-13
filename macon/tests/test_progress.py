@@ -30,7 +30,7 @@ class ProgressTest(unittest.TestCase):
         line = progress.bar_line("load", 259, 631)
         self.assertIn(" 41%", line)
         self.assertIn("4m19s / 10m31s", line)
-        self.assertIn("(+30s over the expected)", progress.bar_line("load", 661, 631))
+        self.assertIn("finishing, +30s", progress.bar_line("load", 661, 631))
         self.assertIn("100%", progress.bar_line("load", 661, 631))
 
     def test_bar_on_a_terminal_redraws_in_place(self):
@@ -91,6 +91,15 @@ class ProgressTest(unittest.TestCase):
         with progress.activity("docker build", stream=tty):
             pass                                     # under 2 s: no spinner, no "done" line
         self.assertEqual(tty.getvalue(), "")
+
+    def test_lines_fit_the_terminal(self):
+        with mock.patch.object(progress.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))):
+            out = TTY()
+            b = progress.Bar("load", 631, stream=out)
+            b.update(700)
+            b.close()
+        drawn = out.getvalue().split("\r\033[K")[-1].rstrip("\n")
+        self.assertLess(len(drawn), 40)
 
     def test_describe(self):
         self.assertEqual(progress.describe(["k3d", "cluster", "create", "--config", "x.yaml"]),

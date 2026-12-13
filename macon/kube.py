@@ -20,6 +20,12 @@ def kubeconfig():
     return os.environ.get("KUBECONFIG") or str(DEFAULT_KUBECONFIG)
 
 
+def _epoch(iso):
+    """'2026-12-13T22:40:05Z' -> seconds since the epoch (UTC)."""
+    from datetime import datetime, timezone
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
 def docs_of(texts):
     """Parse YAML documents (list of strings, each one or more docs) into dicts."""
     out = []
@@ -129,24 +135,62 @@ class Kube:
                 return "failed"
         return "running"
 
+    def job_started(self, ns, name):
+        """Epoch when the Job's container started running (None: not started yet), and
+        why it waits otherwise (e.g. 'ContainerCreating', 'Pending')."""
+        p = self.run(["-n", ns, "get", "pods", "-l", f"job-name={name}", "-o", "json"], check=False)
+        if p.returncode != 0:
+            return None, "no pod yet"
+        items = json.loads(p.stdout).get("items", [])
+        if not items:
+            return None, "no pod yet"
+        st = items[-1].get("status", {})
+        for cs in st.get("containerStatuses", []):
+            state = cs.get("state", {})
+            for k in ("running", "terminated"):
+                if state.get(k, {}).get("startedAt"):
+                    return _epoch(state[k]["startedAt"]), k
+            if state.get("waiting"):
+                return None, state["waiting"].get("reason", "waiting")
+        return None, st.get("phase", "Pending")
+
     def wait_jobs(self, jobs, timeout_s, poll_s=10, expected_s=None, label="load"):
         """Wait until every (ns, name) Job is complete or failed. Returns {job: state}.
-        expected_s: the planned length, shown as a progress bar (macon/progress.py)."""
+
+        expected_s: the planned length, shown as a bar timed from the moment the
+        containers actually start (pulling an image or scheduling is shown as
+        waiting); the timeout also counts from then. self.jobs_started: that moment
+        (UTC ISO), for the manifest.
+        """
+        self.jobs_started = None
         if self.dry_run or not jobs:
             return {f"{ns}/{n}": "dry-run" for ns, n in jobs}
         from macon import progress
         bar = progress.Bar(label, expected_s) if expected_s else None
-        start = time.monotonic()
-        deadline = start + timeout_s
+        t0 = time.monotonic()
+        deadline = t0 + timeout_s
+        started, why = None, "starting"
         try:
             while True:
                 states = {f"{ns}/{n}": self.job_state(ns, n) for ns, n in jobs}
                 if all(s != "running" for s in states.values()) or time.monotonic() > deadline:
                     return states
+                if started is None:
+                    starts = [self.job_started(ns, n) for ns, n in jobs]
+                    if all(s is not None for s, _ in starts):
+                        started = max(s for s, _ in starts)
+                        self.jobs_started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+                        deadline = max(deadline, time.monotonic() + timeout_s)
+                    else:
+                        why = next(w for s, w in starts if s is None)
                 next_poll = time.monotonic() + poll_s
                 while time.monotonic() < next_poll:
                     if bar:
-                        bar.update(time.monotonic() - start)
+                        if started is None:
+                            bar.waiting(f"{label} not running yet ({why}: image download or scheduling)",
+                                        time.monotonic() - t0)
+                        else:
+                            bar.update(max(0.0, time.time() - started))
                     time.sleep(min(1.0, max(0.0, next_poll - time.monotonic())))
         finally:
             if bar:

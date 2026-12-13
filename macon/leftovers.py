@@ -15,6 +15,7 @@ refuses to start while they are there. `macon selftest` lists them, and with
   only reported, not removed: the cause has to be fixed.
 """
 import json
+import subprocess
 
 AGENTS_NS = "macon-agents"
 LEGACY_NS = "apps"
@@ -66,17 +67,63 @@ def analyse(scenario, namespaces, agent_deployments, jobs, pods):
         if (j.get("status") or {}).get("active"):
             out.append({"kind": "Job", "namespace": meta["namespace"], "name": meta["name"],
                         "why": "load job still running (an interrupted run?)", "removable": True})
+    out += pod_problems([p for p in pods if p["metadata"].get("namespace") not in foreign_ns])
+    return out
+
+
+def pod_problems(pods):
+    """Pods that cannot start (BAD_WAITING), outside the system namespaces."""
+    out = []
     for p in pods:
         meta = p["metadata"]
-        if meta.get("namespace") in foreign_ns or meta.get("namespace") in SYSTEM_NS:
+        if meta.get("namespace") in SYSTEM_NS:
             continue
+        spec_images = {c.get("name"): c.get("image") for c in (p.get("spec") or {}).get("containers") or []}
         for cs in (p.get("status") or {}).get("containerStatuses") or []:
             reason = ((cs.get("state") or {}).get("waiting") or {}).get("reason")
             if reason in BAD_WAITING:
                 out.append({"kind": "Pod", "namespace": meta["namespace"], "name": meta["name"],
-                            "why": f"container {cs.get('name')}: {reason}", "removable": False})
+                            "why": f"container {cs.get('name')}: {reason}", "removable": False,
+                            "reason": reason, "image": spec_images.get(cs.get("name")) or cs.get("image")})
                 break
     return out
+
+
+def repair_never_pull(items, scenario, kube, log=print, run=None, have_image=None):
+    """Pods that cannot start because a locally built image (imagePullPolicy Never,
+    `k3d image import`) is missing on their node, e.g. deleted by the kubelet when
+    the disk was nearly full: import the image again (rebuilding it from its
+    context when the host lost it too) and delete the pod so it is recreated.
+    k3d only. Returns the items repaired."""
+    from macon import images, proc
+    run = run or proc.run
+    infra = scenario.get("infra") or {"backend": "k3d"}
+    if infra.get("backend", "k3d") != "k3d":
+        return []
+    cluster = infra.get("cluster_name") or "continuum"
+    have_image = have_image or (lambda img: subprocess.run(["docker", "image", "inspect", img],
+                                                           capture_output=True).returncode == 0)
+    local = {e["local"]: e for e in images.load_lock().values()}
+    done, imported = [], set()
+    for it in items:
+        if it.get("reason") != "ErrImageNeverPull" or not it.get("image"):
+            continue
+        img = it["image"]
+        if img not in imported:
+            if have_image(img):
+                log(f"    k3d image import {img} -c {cluster}")
+                run(["k3d", "image", "import", img, "-c", cluster])
+            elif img in local:
+                e = local[img]
+                log(f"    {img} is not on this host either: build and import it")
+                images.build_local(img, e["context"], cluster, e.get("dockerfile"), runner=run, quiet=True)
+            else:
+                log(f"    {img}: not on this host and not a macon image; rebuild it (`macon up`)")
+                continue
+            imported.add(img)
+        kube.run(["-n", it["namespace"], "delete", "pod", it["name"], "--wait=false"])
+        done.append(it)
+    return done
 
 
 def find(scenario, kube):

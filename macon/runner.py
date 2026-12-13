@@ -357,6 +357,8 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         timeout = int(expected * 1.5) + 600
         log(f"    waiting for {len(jobs)} load job(s): about {progress.fmt(expected)} (timeout {timeout}s)")
         manifest["jobs"] = kube.wait_jobs(jobs, timeout, expected_s=expected)
+        # when the load containers really started (after scheduling and any image download)
+        manifest["times"]["load_running"] = getattr(kube, "jobs_started", None)
         manifest["times"]["load_end"] = _now()
         log(f"    jobs: {manifest['jobs']}; recovery {post_s}s")
         if post_s and not kube.dry_run:
@@ -456,6 +458,9 @@ def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=
                            "CPU and memory (`macon up --yes` removes them): "
                            + "; ".join(leftovers.describe(i) for i in left))
     log(f"=== {scenario['name']}: {len(runs)} run(s) = arms {scenario['arms']} x seeds {scenario['seeds']}")
+    if runs:
+        from macon import prepull
+        prepull.prepull(scenario, kube, runs[0][1], os.path.basename(runs[0][2]), log=log)
     results = []
     series_start = time.monotonic()
     for i, (arm, seed, outdir) in enumerate(runs, 1):

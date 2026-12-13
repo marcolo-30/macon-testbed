@@ -132,7 +132,7 @@ reports something missing. The same by hand, if you prefer:
 sudo apt-get install -y python3-venv      # Ubuntu / Debian: venv is a separate package
 python3 -m venv ~/macon-venv
 ~/macon-venv/bin/pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-    macon-testbed==0.10.4
+    macon-testbed==0.10.5
 ~/macon-venv/bin/macon setup              # shows what it would install, asks, installs
 ```
 
@@ -140,7 +140,7 @@ Then:
 
 ```bash
 source ~/macon-venv/bin/activate          # do this in every new terminal
-macon --version                           # macon-testbed 0.10.4
+macon --version                           # macon-testbed 0.10.5
 macon init ~/macon-ws                     # your workspace: compose.yaml, .env (new secrets), scenarios/
 cd ~/macon-ws                             # run every macon command from here
 macon doctor
@@ -469,6 +469,8 @@ every number. **Do not include** `.env` (passwords) or `infra/.generated/`
 | A command failed and shows only its last lines (`macon -v` shows everything) | macon keeps the output of docker, k3d and compose quiet. Run the same command again as `macon -v <command> ...` to see all of it |
 | `docker buildx missing` (doctor) or `DEPRECATED: The legacy builder` | `macon setup` |
 | Something is missing (`macon doctor` FAILs) | `macon setup`: it installs what it can and says what it cannot |
+| Is it stuck? | In another terminal: `cd ~/macon-ws && source ~/macon-venv/bin/activate && macon status`. It shows the nodes, the load job (how long it has run, k6's last line), pods that cannot start and the latest run |
+| `ErrImageNeverPull` on a pod (netprobe, your app) | The disk got nearly full and the node deleted an imported image. `macon selftest --clean` imports it again; then free space (`macon doctor` shows it) |
 | A long step seems stuck | Long steps show a bar (load, settling, recovery: `41%  4m19s / 10m31s`) or a counter with the usual duration (`k3d cluster create  1m12s (usually 1-3 min)`). Over the usual time by a lot: Ctrl+C and re-run with `macon -v` to see the commands' output |
 | `ABORTED: cluster change needed: re-run with --yes` | Use `macon suite run ... --yes`, or `macon selftest --clean` |
 | `leftovers of earlier runs or other scenarios` | Something else is deployed in the cluster: `macon selftest --clean` lists and removes it |

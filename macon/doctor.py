@@ -25,6 +25,9 @@ PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 PORTS = {3000: "Grafana", 4317: "OTel Collector (OTLP gRPC)", 5222: "ejabberd (XMPP)", 9090: "Prometheus"}
 PROJECT = "macon"                          # compose project name (compose.yaml)
 MIN_RAM_MB, REC_RAM_MB = 4096, 8192        # 7 workers at rest use ~3.5 GiB; load tests need headroom
+# Free disk where Docker keeps images and containers: below MIN a run can fill it
+# (the kubelet then evicts pods); the paper suite adds results and Prometheus data.
+MIN_DISK_GB, REC_DISK_GB = 10, 20
 
 
 def run(cmd, timeout=20):
@@ -59,6 +62,17 @@ def published_ports(ps_ports):
     return out
 
 
+def disk_free_gb(path):
+    """Free GB on the filesystem of path (the nearest existing parent), None if unknown."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free / 1e9
+    except OSError:
+        return None
+
+
 def mem_total_mb(meminfo="/proc/meminfo"):
     try:
         with open(meminfo, encoding="utf-8") as f:
@@ -82,9 +96,12 @@ class Doctor:
     """The checks, with every side effect injectable (tests use fakes)."""
 
     def __init__(self, run=run, which=shutil.which, port_free=port_free, mem_total_mb=mem_total_mb,
-                 is_wsl=is_wsl, workspace=None, network=defaults.DOCKER_NETWORK, out=print):
+                 is_wsl=is_wsl, workspace=None, network=defaults.DOCKER_NETWORK, out=print,
+                 disk_free_gb=disk_free_gb):
         self.run, self.which, self.port_free = run, which, port_free
         self.mem_total_mb, self.is_wsl = mem_total_mb, is_wsl
+        self.disk_free_gb = disk_free_gb
+        self.docker_root = None        # where Docker keeps its data, from `docker info`
         self.workspace = Path(workspace) if workspace is not None else paths.workspace()
         self.network = network
         self.out = out
@@ -131,7 +148,8 @@ class Doctor:
                     if self.is_wsl() else "`macon setup` installs it (asks for sudo)")
             self.add(FAIL, "docker not found", hint)
             return False
-        code, out = self.run(["docker", "info", "--format", "{{.ServerVersion}} {{.NCPU}} {{.MemTotal}}"])
+        code, out = self.run(["docker", "info", "--format",
+                              "{{.ServerVersion}} {{.NCPU}} {{.MemTotal}} {{.DockerRootDir}}"])
         if code != 0:
             if "permission denied" in out.lower():
                 self.add(FAIL, "docker: permission denied for this user",
@@ -144,6 +162,8 @@ class Doctor:
         self.add(PASS, f"docker daemon {parts[0] if parts else ''}".strip())
         if len(parts) >= 3 and parts[2].isdigit():
             self.docker_mem_mb = int(parts[2]) // (1024 * 1024)
+        if len(parts) >= 4:
+            self.docker_root = parts[3]
         code, out = self.run(["docker", "compose", "version", "--short"])
         if code == 0:
             self.add(PASS, f"docker compose v2 ({out.splitlines()[0] if out else '?'})")
@@ -186,6 +206,24 @@ class Doctor:
         else:
             self.add(PASS, f"memory: {mem} MB ({where})")
 
+    def disk(self):
+        """Free space where Docker keeps its data (Docker Desktop: its VM, so the
+        workspace's disk is checked instead)."""
+        where = self.docker_root if self.docker_root and Path(self.docker_root).exists() else str(self.workspace)
+        free = self.disk_free_gb(where)
+        if free is None:
+            self.add(WARN, "disk: free space unknown")
+            return
+        what = f"disk: {free:.1f} GB free ({where})"
+        hint = (f"free space (`docker builder prune -f` removes the build cache; `docker image prune -f`) or "
+                f"grow the disk: runs need {MIN_DISK_GB} GB, the paper suite {REC_DISK_GB}+ GB")
+        if free < MIN_DISK_GB:
+            self.add(FAIL, what, hint)
+        elif free < REC_DISK_GB:
+            self.add(WARN, what, hint)
+        else:
+            self.add(PASS, what)
+
     def network_check(self, docker_ok):
         if not docker_ok:
             return
@@ -223,6 +261,7 @@ class Doctor:
         self.tool("curl", ["curl", "--version"], "`macon setup` installs it (used by `macon verify`)", WARN)
         self.ports(docker_ok)
         self.memory()
+        self.disk()
         self.network_check(docker_ok)
         self.workspace_check()
         self.wsl()

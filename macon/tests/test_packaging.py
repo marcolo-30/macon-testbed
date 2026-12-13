@@ -89,7 +89,7 @@ class FakeProc:
 
 class DoctorTest(unittest.TestCase):
     def doctor(self, responses, which=lambda n: f"/usr/bin/{n}", free=lambda p: True, mem=16000, wsl=False,
-               ws=None):
+               ws=None, disk=100.0):
         calls = []
 
         def run(cmd, timeout=20):
@@ -100,7 +100,8 @@ class DoctorTest(unittest.TestCase):
             return 0, "ok"
         lines = []
         d = doctor.Doctor(run=run, which=which, port_free=free, mem_total_mb=lambda: mem,
-                          is_wsl=lambda: wsl, workspace=ws or REPO, out=lines.append)
+                          is_wsl=lambda: wsl, workspace=ws or REPO, out=lines.append,
+                          disk_free_gb=lambda path: disk)
         return d, d.check(), lines, calls
 
     def test_all_good(self):
@@ -129,6 +130,17 @@ class DoctorTest(unittest.TestCase):
         self.assertTrue(any(l.startswith("WARN  k3d: k3d version v5.8.3 (tested: v5.9.0)") for l in lines))
         self.assertIn("PASS  kubectl: Client Version: v1.36.1", lines)
         self.assertTrue(any("`macon setup` installs v5.9.0" in l for l in lines))
+
+    def test_disk_space(self):
+        for free, status in ((50.0, "PASS"), (15.0, "WARN"), (5.5, "FAIL")):
+            lines = []
+            d = doctor.Doctor(run=lambda cmd, timeout=20: (0, "29.0 16 17179869184 /var/lib/docker"),
+                              which=lambda n: f"/usr/bin/{n}", port_free=lambda p: True,
+                              mem_total_mb=lambda: 16000, is_wsl=lambda: False, workspace=REPO,
+                              out=lines.append, disk_free_gb=lambda path: free)
+            d.check()
+            disk = [l for l in lines if " disk: " in l or l.startswith(f"{status}  disk")]
+            self.assertTrue(disk and disk[0].startswith(f"{status}  disk: {free:.1f} GB free"), (free, disk))
 
     def test_buildx_missing_is_a_warning(self):
         d, code, lines, _ = self.doctor({"docker info": (0, "29.0 16 17179869184"),

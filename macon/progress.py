@@ -13,6 +13,7 @@ the commands' own output instead, so activities stay silent then.
 MACON_NO_PROGRESS=1 turns every progress line off.
 """
 import os
+import shutil
 import sys
 import threading
 import time
@@ -41,8 +42,16 @@ def fmt(seconds):
 def bar_line(label, done_s, total_s):
     frac = min(1.0, done_s / total_s) if total_s > 0 else 1.0
     n = int(round(frac * WIDTH))
-    over = f"  (+{fmt(done_s - total_s)} over the expected)" if done_s > total_s else ""
+    # past the planned length: still waiting for it to finish (k6 lets requests in flight end)
+    over = f"  finishing, +{fmt(done_s - total_s)}" if done_s > total_s else ""
     return f"    {label}  [{'#' * n}{'-' * (WIDTH - n)}] {int(frac * 100):3d}%  {fmt(done_s)} / {fmt(total_s)}{over}"
+
+
+def fit(line, stream):
+    """Cut a line redrawn in place to the terminal width: a wrapped line cannot be
+    redrawn (\r goes back to the start of the last row only)."""
+    cols = shutil.get_terminal_size((80, 24)).columns
+    return line if len(line) < cols else line[:max(10, cols - 1)]
 
 
 class Bar:
@@ -65,7 +74,7 @@ class Bar:
         line = bar_line(self.label, done_s, self.total_s)
         if self.tty:
             if line != self.last:
-                self.stream.write("\r\033[K" + line)
+                self.stream.write("\r\033[K" + fit(line, self.stream))
                 self.stream.flush()
                 self.last = line
         else:
@@ -75,11 +84,66 @@ class Bar:
                 self.stream.write(line + "\n")
                 self.stream.flush()
 
+    def waiting(self, why, waited_s):
+        """Before the timed part starts (e.g. k6 not running yet): a line without a bar."""
+        if not self.on:
+            return
+        line = f"    {self.label}  waiting: {why}  {fmt(waited_s)}"
+        if self.tty:
+            if line != self.last:
+                self.stream.write("\r\033[K" + fit(line, self.stream))
+                self.stream.flush()
+                self.last = line
+        elif not getattr(self, "said_waiting", False):
+            self.said_waiting = True
+            self.stream.write(f"    {self.label}  waiting: {why}\n")
+            self.stream.flush()
+
     def close(self):
         if self.on and self.tty and self.last:
             self.stream.write("\n")
             self.stream.flush()
             self.last = ""
+
+
+class Count:
+    """Progress over a number of items (image downloads): count.step(note) per item done.
+    `    images  [##########--------------]  40%  2/5  grafana/k6 on server-0  0m41s`"""
+
+    def __init__(self, label, total, stream=None, clock=None):
+        self.label, self.total, self.done = label, total, 0
+        self.stream = stream or sys.stdout
+        self.tty, self.on = interactive(self.stream), enabled()
+        self.clock = clock or time.monotonic
+        self.start = self.clock()
+        self.drawn = False
+        self.draw("")
+
+    def line(self, note):
+        frac = self.done / self.total if self.total else 1.0
+        n = int(round(frac * WIDTH))
+        return (f"    {self.label}  [{'#' * n}{'-' * (WIDTH - n)}] {int(frac * 100):3d}%  {self.done}/{self.total}"
+                f"  {fmt(self.clock() - self.start)}" + (f"  {note}" if note else ""))
+
+    def draw(self, note):
+        if not self.on:
+            return
+        if self.tty:
+            self.stream.write("\r\033[K" + fit(self.line(note), self.stream))
+            self.drawn = True
+        elif self.done:
+            self.stream.write(self.line(note) + "\n")
+        self.stream.flush()
+
+    def step(self, note=""):
+        self.done += 1
+        self.draw(note)
+
+    def close(self):
+        if self.on and self.tty and self.drawn:
+            self.stream.write("\n")
+            self.stream.flush()
+            self.drawn = False
 
 
 def wait(label, seconds, sleep=None, stream=None, step_s=1.0):
@@ -115,7 +179,7 @@ def activity(label, typical="", stream=None):
     def spin():
         i = 0
         while not stop.wait(0.5 if i else 2.0):          # quiet for the first 2 s: short commands show nothing
-            stream.write(f"\r\033[K    {SPIN[i % 4]} {label}  {fmt(time.monotonic() - start)}{usual}")
+            stream.write("\r\033[K" + fit(f"    {SPIN[i % 4]} {label}  {fmt(time.monotonic() - start)}{usual}", stream))
             stream.flush()
             i += 1
         if i:

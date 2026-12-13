@@ -17,7 +17,7 @@ set -euo pipefail
 # Everything in main(), called on the last line: with `curl | bash`, bash only runs
 # it once the whole script has been read (a command reading stdin cannot eat it).
 main() {
-VERSION="${MACON_VERSION:-0.10.4}"
+VERSION="${MACON_VERSION:-0.10.5}"
 VENV="${MACON_VENV:-$HOME/macon-venv}"
 PY="${PYTHON:-python3}"
 
