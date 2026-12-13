@@ -109,5 +109,10 @@ def apply(scenario, kube, collector_endpoint, log=print, restart=False, timeout_
     if restart:
         log("    rollout restart ds/netprobe (image re-imported)")
         kube.run(["-n", NAMESPACE, "rollout", "restart", "ds/netprobe"])
-    for ds in agent_names(scenario) + ["netprobe"]:
-        kube.run(["-n", NAMESPACE, "rollout", "status", f"ds/{ds}", f"--timeout={timeout_s}s"])
+    names = agent_names(scenario)
+    # netprobe rolls one node at a time (~30 s each with the default grace period),
+    # so its wait grows with the node count.
+    netprobe_timeout = max(timeout_s, 60 * len(names))
+    for ds in names + ["netprobe"]:
+        t = netprobe_timeout if ds == "netprobe" else timeout_s
+        kube.run(["-n", NAMESPACE, "rollout", "status", f"ds/{ds}", f"--timeout={t}s"])
