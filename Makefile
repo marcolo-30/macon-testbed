@@ -12,6 +12,9 @@ export TF_VAR_fog_count := $(FOG)
 export TF_VAR_cloud_count := $(CLOUD)
 export TF_VAR_ram_budget_mb := $(RAM_BUDGET_MB)
 export
+# The emulated continuum from the counts above (macon/infra/k3d.py; no Terraform)
+INFRA = python3 -m macon infra
+INFRA_COUNTS = --fog $(FOG) --edge-per-fog $(EDGE_PER_FOG) --cloud $(CLOUD) --ram-budget-mb $(RAM_BUDGET_MB)
 
 .DEFAULT_GOAL := help
 
@@ -39,13 +42,12 @@ down:          ## Stop containers, KEEP volumes
 nuke:          ## Delete EVERYTHING including volumes (asks for confirmation)
 	@read -p "This deletes volumes (metrics, XMPP users). Type 'yes': " a; [ "$$a" = "yes" ] && docker compose --profile agent --profile mas down -v
 
-cluster-up: preflight  ## Plane under test (Terraform + k3d)
-	terraform -chdir=infra init -input=false
-	terraform -chdir=infra apply -auto-approve -input=false
+cluster-up: preflight  ## Plane under test (k3d; only what differs, recreated if the node set changes)
+	$(INFRA) up $(INFRA_COUNTS) --yes
 	@echo "Kubeconfig: infra/.generated/kubeconfig-continuum.yaml"
 
 cluster-down:  ## Destroy the plane under test
-	terraform -chdir=infra destroy -auto-approve -input=false
+	$(INFRA) down $(INFRA_COUNTS)
 
 bootstrap:     ## Create XMPP accounts (idempotent)
 	./scripts/bootstrap.sh
@@ -145,14 +147,12 @@ show-config:   ## Effective node configuration
 	@echo "workers: $$(( $(FOG) * $(EDGE_PER_FOG) + $(FOG) + $(CLOUD) ))"
 
 cluster-plan:  ## Preview what cluster-up would change (applies nothing)
-	@terraform -chdir=infra init -input=false >/dev/null
-	@terraform -chdir=infra plan -no-color 2>&1 | grep -E "must be replaced|will be created|will be destroyed|Plan:|No changes|Error|ceilings" || true
+	@$(INFRA) plan $(INFRA_COUNTS)
 
 .PHONY: topology
 
 topology:      ## Preview the nodes and links that cluster-up would create (applies nothing)
-	@terraform -chdir=infra init -input=false >/dev/null
-	@terraform -chdir=infra plan -no-color 2>&1 | grep -E '<->|\((edge|fog|cloud)|Error|ceilings' || true
+	@$(INFRA) topology $(INFRA_COUNTS)
 
 .PHONY: scenario-check scenario-topology scenario-up scenario-run scenario-down
 
@@ -178,8 +178,8 @@ verify:        ## Check the three layers (pass the same EDGE/FOG/CLOUD used to c
 	@FOG=$(FOG) EDGE_PER_FOG=$(EDGE_PER_FOG) CLOUD=$(CLOUD) ./scripts/verify.sh
 
 .PHONY: netem-reapply
-netem-reapply: ## Re-apply the per-link latency (lost when Docker or the host restarts); applies only if the plan touches netem alone
-	@./scripts/netem-reapply.sh
+netem-reapply: ## Re-apply the per-link latency (lost when Docker or the host restarts) where it is missing; DRY_RUN=1 only reports
+	@$(INFRA) netem $(INFRA_COUNTS) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 .PHONY: experiment experiments-table experiment-prepare experiment-collect experiment-summary plot compare
 

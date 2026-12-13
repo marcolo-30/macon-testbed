@@ -2,7 +2,7 @@
 # Verify that the three layers match the requested topology.
 # Usage: make verify FOG=2 EDGE_PER_FOG=2 CLOUD=1   (same values used to create the cluster)
 #        python3 -m macon verify scenarios/<x>.yaml   (a scenario's nodes, limits and design RTTs)
-# Optional environment (set by `macon verify`; without them the infra/variables.tf defaults apply):
+# Optional environment (set by `macon verify`; without them the macon/infra/defaults.py defaults apply):
 #   DESIGN_LINKS_JSON  {"<relation>": rtt_ms, ...}  design RTT per link relation
 #   DESIGN_NODES_JSON  {"<node>": {"tier", "parent", "cpus", "memory_mb", ...}, ...}  expected workers
 set -u
@@ -132,7 +132,7 @@ sleep 60   # let the probe collect samples
 LAT=$(python3 - <<'PYEOF'
 import json, os, subprocess, urllib.parse, urllib.request
 
-# Design RTT in ms by relation. Default: keep in sync with link_profiles in infra/variables.tf;
+# Design RTT in ms by relation. Default: keep in sync with LINK_PROFILES in macon/infra/defaults.py;
 # `macon verify` passes the scenario's effective values in DESIGN_LINKS_JSON.
 DESIGN = {"edge-fog-same": 10, "edge-fog-other": 30, "edge-edge-same": 20, "edge-edge-other": 40,
           "fog-fog": 20, "cloud-fog": 40, "cloud-edge": 50, "cloud-cloud": 2}
