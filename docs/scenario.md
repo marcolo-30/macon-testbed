@@ -253,7 +253,8 @@ ghcr.io/marcolo-30/macon-<name>@<digest>` has the same one).
 **Built-in images.** `macon/images.lock.yaml` lists each image (`repository`,
 `tag`, `digest`, and the local build: `local`, `context`, `dockerfile`).
 `.github/workflows/images.yml` builds them for `linux/amd64` and `linux/arm64`
-on every `v*` tag (or by hand, `workflow_dispatch` with a tag) and pushes
+(the agent for `linux/amd64` only: `slixmpp_multiplatform`, a SPADE dependency,
+has no Linux arm64 package) on every `v*` tag (or by hand, `workflow_dispatch` with a tag) and pushes
 `ghcr.io/<owner>/macon-<name>:<tag>` (plus `:latest` on tags); its job summary
 lists every `name@sha256:...`. Then, read-only against the registry:
 
