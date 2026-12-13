@@ -3,17 +3,9 @@
 Reproducible testbed for MACON experiments: multi-agent systems (SPADE, MAPE-K) that keep applications at a good QoS by moving their components across an emulated edge-fog-cloud continuum. It is split into two planes:
 
 - **Management plane** (docker compose, configs in `management/`): ejabberd (XMPP), OpenTelemetry Collector, Prometheus, Grafana, Loki and Alloy.
-- **Plane under test**: a local Kubernetes cluster (k3d, created with Terraform) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and per-link network latency, and runs an OpenTelemetry agent and a latency probe. The applications and the MACON agents (one per domain, as pods) run here.
+- **Plane under test**: a local Kubernetes cluster (k3d, created by the `macon` CLI in Python) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and per-link network latency, and runs an OpenTelemetry agent and a latency probe. The applications and the MACON agents (one per domain, as pods) run here.
 
-```
-┌─ MANAGEMENT PLANE (docker compose) ─────┐        ┌─ PLANE UNDER TEST (k3d + Terraform) ─────┐
-│ XMPP (ejabberd)  ◄────── agent messages ─┼────────┤ MACON agents (pods, one per domain)       │
-│ OTel Collector → Prometheus → Grafana   │ ◄───── │ edge-1 edge-2   edge-3 edge-4  ← apps     │
-│ Alloy → Loki (agent events)             │  OTLP  │     fog-1           fog-2                 │
-│ ./results (experiment output)           │        │            cloud-1                        │
-└─────────────────────────────────────────┘        │ OTel agent + netprobe on every node       │
-                                                   └───────────────────────────────────────────┘
-```
+![MACON testbed architecture: management plane (docker compose) and plane under test (k3d + macon), with metrics, agent messages, deployment and migration flows](docs/img/architecture.svg)
 
 One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, the domains, the applications with their QoS and load, the agents' policy, and the arms and seeds to compare. The `macon` CLI builds everything from it, runs it and reports the paired comparison.
 
