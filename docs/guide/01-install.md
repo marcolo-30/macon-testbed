@@ -333,6 +333,9 @@ python3 -m macon --help
 
 ### Check everything: `make preflight`
 
+(`python3 -m macon doctor` runs a longer check: also the free ports, memory,
+the Docker network and WSL hints.)
+
 From the repository folder:
 
 ```bash
@@ -383,7 +386,69 @@ Run it with the venv active (`. .venv/bin/activate`), or the PyYAML check fails.
 
 ## 1.4 Get the code and configure it
 
-### Clone the repository
+There are two ways to get the `macon` command:
+
+| | Option A: `pip install` | Option B: `git clone` (main path) |
+|---|---|---|
+| For | running scenarios, trying the testbed | development, the paper's experiments, `make` targets, the ML pipeline |
+| You get | the `macon` command and a *workspace* folder made by `macon init` | the whole repository; the repo folder is the workspace |
+| Commands | `macon ...` (no `make`) | `make ...` and `python3 -m macon ...` |
+
+The rest of this guide uses Option B. Option A is short:
+
+### Option A: pip install (TestPyPI for now)
+
+Releases are published to **TestPyPI** (the test index of PyPI) until the
+package is stable; real PyPI comes later (`docs/packaging.md`). Use a venv:
+
+```bash
+python3 -m venv ~/macon-venv
+. ~/macon-venv/bin/activate
+pip install --index-url https://test.pypi.org/simple/ \
+  --extra-index-url https://pypi.org/simple/ macon-testbed
+macon --version
+```
+
+The `--extra-index-url` lets pip take PyYAML from the real PyPI.
+**What you should see:** `macon-testbed 0.10.0` (or newer).
+
+Create a workspace (a folder with `compose.yaml`, a `.env` with **generated**
+passwords, `management/`, `scenarios/` and `results/`) and check the
+prerequisites:
+
+```bash
+macon init ~/macon-ws
+cd ~/macon-ws
+macon doctor
+```
+
+**What you should see:** `workspace created in ...`, then one `PASS`, `WARN`
+or `FAIL` line per check (Docker, Compose v2, k3d, kubectl, free ports 3000,
+4317, 5222 and 9090, memory, the `macon_default` network, WSL hints) and
+`0 FAIL`. A `WARN docker network macon_default missing` is normal before the
+first start. `macon init` never overwrites: in a folder that already has
+these files it writes nothing.
+
+Then start the management plane and a cluster (1 fog, 1 edge, 1 cloud;
+`macon stack up scenarios/current-7.yaml` builds that scenario's 7 workers):
+
+```bash
+macon stack up
+macon topology scenarios/example.yaml
+```
+
+Always run `macon` from the workspace folder (or set `MACON_HOME=~/macon-ws`):
+it reads `compose.yaml` and writes the kubeconfigs and `results/` there.
+`macon stack down` removes the cluster and stops the management plane (the
+volumes stay). Continue with [02-first-run.md](02-first-run.md), replacing
+`make up` / `make cluster-up` by `macon stack up` and `python3 -m macon` by
+`macon`.
+
+Limits of Option A: the `make` targets (`make experiment`, `make ml-*`, the
+compose agents of v0.4-v0.6) need the repository; `macon run` records the git
+commit of the workspace only if the workspace is a git repository.
+
+### Option B: clone the repository
 
 *Cloning* downloads the code with its git history. In WSL, run this in your
 Linux home folder (not under `/mnt/c`):

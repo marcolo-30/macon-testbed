@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 
 import yaml
 
+import macon
 from macon import health, infra, plugins, topology
 from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
-from macon.topology import REPO
+from macon import paths
 
 AGENTS_NS = "macon-agents"
 
@@ -27,7 +28,7 @@ def _now():
 
 
 def results_dir():
-    return os.environ.get("MACON_RESULTS_DIR") or str(REPO / "results")
+    return os.environ.get("MACON_RESULTS_DIR") or str(paths.workspace() / "results")
 
 
 def run_id(scenario, arm, seed):
@@ -202,7 +203,7 @@ def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
 
 def _git():
     def git(*args):
-        p = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
+        p = subprocess.run(["git", *args], cwd=paths.workspace(), capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
     return {"sha": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
 
@@ -211,7 +212,7 @@ def load_duration_s(scenario, seed):
     """Longest load schedule of the apps (profile + seed), for the wait timeout."""
     longest = 0
     for app in scenario["apps"]:
-        p = subprocess.run([sys.executable, str(REPO / "scripts" / "loadgen-schedule.py"),
+        p = subprocess.run([sys.executable, str(paths.resource("scripts", "loadgen-schedule.py")),
                             "--profile", app["load"]["profile"], "--seed", str(seed)],
                            capture_output=True, text=True)
         if p.returncode == 0:
@@ -280,7 +281,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
     policy, params = arm_policy(scenario, arm)
     manifest = {"run_id": run, "scenario": scenario["name"], "scenario_path": scenario["path"],
                 "arm": arm, "seed": seed, "policy": policy, "params": params,
-                "git": _git(), "argv": sys.argv, "status": "running", "times": {"start": _now()}}
+                "git": _git(), "macon_version": macon.__version__, "argv": sys.argv, "status": "running", "times": {"start": _now()}}
     mpath = os.path.join(outdir, "manifest.json")
 
     def save():

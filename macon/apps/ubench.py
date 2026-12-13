@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from macon import paths
 from macon.apps import common
 from macon.apps.common import RenderError
 
@@ -30,11 +31,11 @@ def build(tag=IMAGE, cluster=common.CLUSTER):
 
 
 # --- graph ------------------------------------------------------------------------------
-def load_graph(spec_path, repo=common.REPO):
+def load_graph(spec_path, repo=None):
     if not spec_path:
         raise RenderError("ubench app needs `spec`: a service graph such as apps/ubench/examples/chain-3.yaml")
     path = Path(spec_path)
-    path = path if path.is_absolute() else Path(repo) / path
+    path = path if path.is_absolute() else (Path(repo) / path if repo is not None else paths.find(path))
     try:
         with open(path, encoding="utf-8") as f:
             graph = yaml.safe_load(f)

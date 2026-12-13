@@ -42,6 +42,7 @@ from pathlib import Path
 
 import yaml
 
+from macon import paths
 from macon.apps import common
 from macon.apps.common import RenderError
 
@@ -71,15 +72,16 @@ def _warn(msg):
 
 
 # --- spec ---------------------------------------------------------------------------------
-def load_spec(spec, repo=common.REPO):
-    """The app's validated spec: `spec` is a path (relative to the repo) or a mapping."""
+def load_spec(spec, repo=None):
+    """The app's validated spec: `spec` is a path (relative to the workspace, else a shipped
+    example: macon.paths.find) or a mapping."""
     if spec is None:
         raise RenderError("container app needs `spec`: a file such as apps/examples/hello.yaml "
                           "or an inline mapping with `components`")
     if isinstance(spec, dict):
         return validate_spec(spec, "inline spec")
     path = Path(spec)
-    path = path if path.is_absolute() else Path(repo) / path
+    path = path if path.is_absolute() else (Path(repo) / path if repo is not None else paths.find(path))
     try:
         with open(path, encoding="utf-8") as f:
             raw = yaml.safe_load(f)

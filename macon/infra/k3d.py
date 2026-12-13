@@ -30,10 +30,10 @@ from datetime import datetime, timezone
 from macon import topology
 from macon.infra import defaults, incluster
 from macon.kube import Kube
-from macon.topology import REPO
+from macon import paths as _paths
 
-GENERATED = REPO / "infra" / ".generated"
-NETPROBE_DIR = REPO / "tools" / "netprobe"
+GENERATED = _paths.workspace() / "infra" / ".generated"
+NETPROBE_DIR = _paths.resource("tools", "netprobe")
 NETPROBE_INPUTS = ("probe.py", "Dockerfile", "requirements.txt")
 NETPROBE_IMAGE = "netprobe:dev"
 SYSTEM_DEPLOYMENTS = ("coredns", "local-path-provisioner", "metrics-server")
@@ -508,7 +508,7 @@ def decide(want, state, live):
 
     acts = []
     if not live.get("kubeconfig_ok", True):
-        acts.append(_act("kubeconfig", f"write {paths(cluster)['kubeconfig'].relative_to(REPO)} (missing or stale)"))
+        acts.append(_act("kubeconfig", f"write {_paths.display(paths(cluster)['kubeconfig'])} (missing or stale)"))
     if not live["tainted"]:
         acts.append(_act("taint", f"taint {server_container(cluster)} {CP}=true:NoSchedule"))
     loose = [d for d, ok in live["system_pods"].items() if not ok]

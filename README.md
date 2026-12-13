@@ -213,6 +213,18 @@ python3 -m macon report scenarios/e2e-ubench.yaml
 
 Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. Wipe **everything**, volumes included: `make stack-nuke`.
 
+Without cloning (v0.10, TestPyPI for now; [docs/guide/01-install.md](docs/guide/01-install.md), Option A):
+
+```bash
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ macon-testbed
+macon init ~/macon-ws && cd ~/macon-ws   # compose.yaml, .env with generated secrets, management/, scenarios/
+macon doctor                             # prerequisites: PASS / WARN / FAIL
+macon stack up                           # management plane + k3d cluster (no make needed)
+macon up scenarios/example.yaml
+```
+
+Releases: [docs/packaging.md](docs/packaging.md).
+
 ## 3. What persists (and what doesn't)
 
 See [`docs/persistence.md`](docs/persistence.md). In short:

@@ -11,9 +11,9 @@ import time
 
 import yaml
 
-from macon.topology import REPO
+from macon import paths
 
-DEFAULT_KUBECONFIG = REPO / "infra" / ".generated" / "kubeconfig-continuum.yaml"
+DEFAULT_KUBECONFIG = paths.workspace() / "infra" / ".generated" / "kubeconfig-continuum.yaml"
 
 
 def kubeconfig():

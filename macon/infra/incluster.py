@@ -12,9 +12,10 @@ import re
 
 import yaml
 
-from macon.topology import REPO, node_profile
+from macon import paths
+from macon.topology import node_profile
 
-BASE = REPO / "k8s" / "base"
+BASE = paths.resource("k8s", "base")
 OTEL_BASE = BASE / "otel-agent.yaml"
 OTEL_DS = BASE / "otel-agent-daemonset.yaml.tftpl"
 NETPROBE = BASE / "netprobe.yaml"

@@ -19,7 +19,9 @@ from pathlib import Path
 
 import yaml
 
-REPO = Path(__file__).resolve().parents[2]
+from macon import paths
+
+REPO = paths.REPO   # the checkout root; kept for compatibility: use macon.paths
 CLUSTER = "continuum"
 TIERS = ("edge", "fog", "cloud")
 K6_IMAGE = "grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e"  # k6 v2.4.0
@@ -186,7 +188,7 @@ def qos_query(app):
 
 # --- load ---------------------------------------------------------------------------
 def _schedule_module():
-    path = REPO / "scripts" / "loadgen-schedule.py"
+    path = paths.resource("scripts", "loadgen-schedule.py")
     spec = importlib.util.spec_from_file_location("loadgen_schedule", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -203,7 +205,7 @@ def schedule(app, seed, scale=None):
     With scale != 1 the rates are multiplied and expressed per minute (k6 timeUnit
     1m), so fractional rates survive; peak_rate stays in req/s (VU sizing)."""
     load = app["load"]
-    path = REPO / "loadgen" / "profiles" / f"{load['profile']}.json"
+    path = paths.find(f"loadgen/profiles/{load['profile']}.json")
     with open(path, encoding="utf-8") as f:
         profile = json.load(f)
     profile["name"] = load["profile"]
@@ -223,7 +225,7 @@ def k6_job(app, target_url, sched, run_id, extra_env=None):
     """ConfigMap (loadgen/load.js + schedule) and the k6 Job on the control plane,
     as scripts/load-run.sh does, in the app's namespace. `extra_env` ({name: value})
     adds load.js options (METHOD, BODY, CONTENT_TYPE, SEND_CPU_MS)."""
-    with open(REPO / "loadgen" / "load.js", encoding="utf-8") as f:
+    with open(paths.resource("loadgen", "load.js"), encoding="utf-8") as f:
         script = f.read()
     cm = configmap(app, "k6-load", {"load.js": script, "schedule.json": json.dumps(sched, indent=1)}, "load")
     meta = {"name": "k6-load", "namespace": app["namespace"], "labels": labels(app, "load")}
@@ -253,7 +255,8 @@ def run(cmd):
 
 def build_image(context, tag, cluster=CLUSTER, dockerfile=None):
     """docker build, then k3d image import (the tag does not change on rebuilds:
-    running Deployments need a rollout restart to pick the new image)."""
-    extra = ["-f", str(REPO / dockerfile)] if dockerfile else []
-    run(["docker", "build", "-t", tag, *extra, str(REPO / context)])
+    running Deployments need a rollout restart to pick the new image). `context` and
+    `dockerfile` are relative to the workspace, else to the shipped resources (paths.find)."""
+    extra = ["-f", str(paths.find(dockerfile))] if dockerfile else []
+    run(["docker", "build", "-t", tag, *extra, str(paths.find(context))])
     run(["k3d", "image", "import", tag, "-c", cluster])
