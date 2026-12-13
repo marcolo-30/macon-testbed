@@ -14,6 +14,10 @@ infra/.generated/
 # Terraform (workloads)
 workloads/.terraform/
 workloads/.generated/
+
+# Terraform (AWS module: your variables hold secrets)
+deploy/aws/.terraform/
+deploy/aws/*.tfvars
 local.mk
 
 CLAUDE*

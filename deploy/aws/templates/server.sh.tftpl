@@ -1,0 +1,34 @@
+#!/bin/bash
+# MACON continuum on AWS: k3s control plane (EC2 user data, runs once as root).
+# Log: /var/log/macon-init.log
+set -euo pipefail
+exec > >(tee -a /var/log/macon-init.log) 2>&1
+echo "macon-init: start $(date -u +%FT%TZ)"
+
+# Images named <management private IP>:5000/... come from the management VM's registry (plain HTTP)
+mkdir -p /etc/rancher/k3s
+cat > /etc/rancher/k3s/registries.yaml <<'REG'
+${registries_yaml}
+REG
+
+# Tainted like the emulator's server-0: only system pods run here
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${k3s_version}' K3S_TOKEN='${k3s_token}' sh -s - server \
+  --node-ip '${server_ip}' \
+  --tls-san '${server_ip}' --tls-san '${public_ip}' \
+  --disable traefik \
+  --write-kubeconfig-mode 600 \
+  --node-taint node-role.kubernetes.io/control-plane=true:NoSchedule
+
+# Pin the k3s system pods to the control plane so the continuum nodes stay clean
+for d in coredns local-path-provisioner metrics-server; do
+  for _ in $(seq 1 90); do
+    k3s kubectl -n kube-system get deployment "$d" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  k3s kubectl -n kube-system patch deployment "$d" --type merge -p '{
+    "spec": {"template": {"spec": {
+      "nodeSelector": {"node-role.kubernetes.io/control-plane": "true"},
+      "tolerations": [{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}]
+    }}}}'
+done
+echo "macon-init: done $(date -u +%FT%TZ)"
