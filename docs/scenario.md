@@ -154,7 +154,21 @@ infra:                           # a cluster you already have
   collector: 10.0.0.5:4317       # required: OTLP endpoint the node agents export to
   prometheus_url: http://10.0.0.5:9090   # optional (default http://localhost:9090)
   label_nodes: false             # optional (default false): let macon set the continuum/* labels
+  nodes: {edge-1: pi-a, fog-1: nuc-1, cloud-1: vm-1}   # only with label_nodes: true, one entry per node
+  emulate_latency: false         # optional: netem per link from the link profiles (NET_ADMIN DaemonSet)
 ```
+
+**existing backend** (`macon/infra/existing.py`; beginner guide:
+[`docs/guide/04-cloud.md`](guide/04-cloud.md)): no cluster is created and no CPU
+limits are set. `up` finds the scenario's nodes by their `continuum/name` label
+(or labels the mapped `nodes`, recording what it added so `down` removes only
+that), stops on a tier or parent mismatch, then applies the measurement layer with
+the given `collector`. The agents reach the management plane at the host part of
+`collector` (XMPP 5222, Prometheus 9090, OTLP 4317), and the OTel attribute
+`continuum.type` is `real` instead of `sim`. Run `macon` on the management machine:
+the XMPP accounts are registered with `docker exec` on ejabberd. Images are still
+loaded with `k3d image import`, so on a real cluster they must come from a registry
+(not automated yet; `deploy/aws/` outputs one).
 
 The resolved scenario always carries `infra` with every default filled, plus
 `kubeconfig` for k3d (`infra/.generated/kubeconfig-<cluster_name>.yaml`).
@@ -185,8 +199,10 @@ build inputs), and `up` does only what differs:
 | number of nodes, node names or Docker network | **recreate** the cluster (only with `--yes`; apps on it are lost) |
 | containers stopped | `k3d cluster start`, then plan again |
 
-A cluster created by the old Terraform code is adopted as is: the only pending
-change is one netprobe rebuild (no state record yet).
+A cluster created by the old Terraform code (v0.8 and earlier) is adopted as is:
+the only pending change is one netprobe rebuild (no state record yet). Checked on
+the 7-node continuum (2026-12-12): no recreation, then `make verify` 35/0. The
+old `infra/terraform.tfstate` and `infra/.terraform/` can be deleted.
 
 `macon infra up|down|plan|status|netem|topology` drives the cluster alone, from a
 scenario file or from the make counts (`--fog N --edge-per-fog N --cloud N
@@ -201,9 +217,6 @@ are missing or differ and refuses when anything else differs (wrong topology).
 is not empty, and only with `--yes`; `macon plan` prints that plan. Keep using
 the same scenario afterwards: a plain `make cluster-up` would change the cluster
 back to the counts and the design defaults.
-
-`macon tfvars` still prints the Terraform inputs of the legacy `infra/` code
-(`TF_VAR_*`); nothing uses them any more.
 
 `macon verify <scenario>` runs `make verify` with the scenario's counts plus
 `DESIGN_LINKS_JSON` (design RTT per relation) and `DESIGN_NODES_JSON` (expected
@@ -274,7 +287,8 @@ Each app type declares its components for the agent (`app.conf` format of
 - One agent per domain, plus one monitor-only agent per cloud node when
   `cloud_agent: true`. Agents run **as pods in the cluster** (namespace
   `macon-agents`), each on a fog node of its domain (cloud agents on their cloud).
-- XMPP server: the existing ejabberd (reachable from pods at `host.k3d.internal`).
+- XMPP server: the existing ejabberd, reachable from pods at the host part of
+  `infra.collector` (`host.k3d.internal` on the emulator).
   Accounts `agent_<domain>`, `agent_cloud_<n>` (dashes -> underscores), with a
   random password per render stored only in the Secret `macon-agents-xmpp` and
   registered with `ejabberdctl` (in-band registration is limited to one per source
@@ -339,7 +353,6 @@ format and the contract for non-Python apps: `apps/sdk/README.md`.
 pip install -r macon/requirements.txt          # PyYAML (already there if the agent deps are installed)
 python3 -m macon validate scenarios/uneven.yaml [--live]   # --live: the QoS contract in Prometheus
 python3 -m macon topology scenarios/uneven.yaml
-python3 -m macon tfvars   scenarios/uneven.yaml   # legacy TF_VAR_* of infra/ (or --format json)
 python3 -m macon plan     scenarios/uneven.yaml   # what the infra backend would change (applies nothing)
 python3 -m macon infra up|down|plan|status|netem|topology scenarios/uneven.yaml   # the cluster alone
 python3 -m macon infra plan --fog 2 --edge-per-fog 2 --cloud 1 --ram-budget-mb 13000   # from make counts
