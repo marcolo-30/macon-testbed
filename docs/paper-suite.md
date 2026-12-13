@@ -109,14 +109,30 @@ in after `usermod`. `k3d: command not found`: install it with `macon tools insta
 
 ## 2. Install the testbed
 
-```bash
-python3 -m venv ~/macon-venv
-source ~/macon-venv/bin/activate          # do this in every new terminal
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-    macon-testbed==0.10.3
-macon --version                           # macon-testbed 0.10.3
-macon tools install                       # k3d, kubectl and docker buildx (tested versions, no sudo)
+One script checks Python (3.10+), installs its venv package if missing
+(`python3.X-venv`, asks for your sudo password), creates `~/macon-venv`, installs
+macon from TestPyPI and the tested k3d, kubectl and docker buildx:
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/marcolo-30/macon-testbed/main/scripts/install.sh | bash
+```
+
+**What you should see:** `macon-testbed 0.10.3`, `installed: k3d, kubectl, buildx`
+and `done.` at the end. The same by hand, if you prefer:
+
+```bash
+sudo apt-get install -y python3-venv      # Ubuntu / Debian: venv is a separate package
+python3 -m venv ~/macon-venv
+~/macon-venv/bin/pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
+    macon-testbed==0.10.3
+~/macon-venv/bin/macon tools install      # k3d, kubectl and docker buildx (tested versions, no sudo)
+```
+
+Then:
+
+```bash
+source ~/macon-venv/bin/activate          # do this in every new terminal
+macon --version                           # macon-testbed 0.10.3
 macon init ~/macon-ws                     # your workspace: compose.yaml, .env (new secrets), scenarios/
 cd ~/macon-ws                             # run every macon command from here
 macon doctor
@@ -441,6 +457,7 @@ every number. **Do not include** `.env` (passwords) or `infra/.generated/`
 
 | Symptom | Cause / fix |
 |---|---|
+| `ensurepip is not available` / `apt install python3.X-venv` when creating the venv | `sudo apt install -y python3.X-venv` (X = your Python minor version), or use `scripts/install.sh` (section 2), which does it |
 | A command failed and shows only its last lines (`macon -v` shows everything) | macon keeps the output of docker, k3d and compose quiet. Run the same command again as `macon -v <command> ...` to see all of it |
 | `docker buildx missing` (doctor) or `DEPRECATED: The legacy builder` | `macon tools install buildx` |
 | `ABORTED: cluster change needed: re-run with --yes` | Use `macon suite run ... --yes`, or `macon selftest --clean` |
