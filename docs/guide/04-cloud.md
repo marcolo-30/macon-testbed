@@ -237,7 +237,10 @@ default (`images: {source: registry}`), you do not need to write it:
 
 - **MACON's own images** (agent, network probe, `qos-app`, `ubench`) are published
   by the maintainers to `ghcr.io/marcolo-30/macon-<name>`, for both `amd64` and
-  `arm64` (Raspberry Pis and AWS Graviton are `arm64`). `macon/images.lock.yaml`
+  `arm64` (Raspberry Pis and AWS Graviton are `arm64`), except the **agent image:
+  amd64 only** (its XMPP library, `slixmpp_multiplatform`, publishes no Linux arm64
+  package), so on an all-arm64 cluster the agents cannot run yet; give them at least
+  one amd64 fog or cloud node. `macon/images.lock.yaml`
   pins each one by digest. Check what your scenario will use:
 
   ```bash
