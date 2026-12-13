@@ -1,7 +1,7 @@
 # 1. Install the MACON testbed
 
-This guide is for someone who has never used Docker, Kubernetes, Terraform,
-SPADE or MACON. It explains what the testbed is, what your computer needs, and
+This guide is for someone who has never used Docker, Kubernetes, SPADE or
+MACON. It explains what the testbed is, what your computer needs, and
 how to install everything. You will not start the testbed yet: that is the next
 guide.
 
@@ -32,7 +32,7 @@ and lets software agents move parts of the applications to better machines.
 | Kubernetes | A system that runs containers on a group of machines (a *cluster*) and decides where each one runs. Each machine is a *node*. A running container in Kubernetes is called a *pod*. |
 | k3d | A tool that creates a small Kubernetes cluster where every node is itself a Docker container. No real extra machines are needed. |
 | kubectl | The command-line tool to talk to a Kubernetes cluster. |
-| Terraform | A tool that creates infrastructure from description files. Here it creates the k3d cluster and configures its nodes. |
+| Infra backend | The part of the `macon` command (Python, `macon/infra/`) that creates or connects the cluster. The `k3d` backend builds the fake continuum on your computer; the `existing` backend uses a cluster you already have (chapter 4). |
 | QoS | *Quality of Service*: how well an application is doing. In this testbed every application reports a QoS number between 0 (very bad) and 1 (perfect). |
 | Agent | A program that watches something and acts on its own. The MACON agents are written with **SPADE**, a Python library for multi-agent systems. |
 | XMPP | A chat protocol. The agents use it to send messages to each other. **ejabberd** is the XMPP server. |
@@ -51,7 +51,8 @@ with Docker Compose:
 - **Grafana**: shows the metrics as dashboards in your web browser.
 - **Loki** and **Alloy**: collect and store the agents' event logs, so Grafana can show them as readable sentences.
 
-**2. Plane under test.** The fake continuum. It is a k3d cluster created by Terraform:
+**2. Plane under test.** The fake continuum. It is a k3d cluster created by the `macon` command (Python,
+`macon/infra/k3d.py`):
 
 - Nodes in a hierarchy: **edge** nodes hang from a **fog** node, and fog nodes
   hang from the **cloud**.
@@ -94,7 +95,7 @@ nodes, the domains, the applications, the load and the agents' policy. The
 ### Diagram
 
 ```
-+-- MANAGEMENT PLANE (Docker Compose) --+        +-- PLANE UNDER TEST (k3d + Terraform) --+
++-- MANAGEMENT PLANE (Docker Compose) --+        +-- PLANE UNDER TEST (k3d, macon infra) --+
 |                                       |  XMPP  |                                        |
 | ejabberd (XMPP) <------------------------------+ MACON agents (one per domain)          |
 |                                       |        |                                        |
@@ -123,7 +124,7 @@ nodes, the domains, the applications, the load and the agents' policy. The
 
 About memory: the node limits (1 GB per edge, 2 GB per fog, 4 GB per cloud) are
 **ceilings**, not reservations. A node only uses what it needs. The setting
-`RAM_BUDGET_MB` (section 1.4) is a safety check: Terraform refuses to create a
+`RAM_BUDGET_MB` (section 1.4) is a safety check: `macon` refuses to create a
 cluster whose ceilings add up to more than this number. The 7-worker topology
 has ceilings of 4x1 + 2x2 + 1x4 = 12 GB, so it needs `RAM_BUDGET_MB=13000`
 (the default is 9000).
@@ -169,10 +170,10 @@ You need these tools. The versions the testbed was tested with are in the last c
 | Docker Compose v2 | `docker compose ...` (not the old `docker-compose`) | `docker compose version` | |
 | k3d 5.x | the local Kubernetes cluster | `k3d version` | v5.9.0 (k3s v1.35.5) |
 | kubectl | talk to the cluster | `kubectl version --client` | v1.36.1 |
-| Terraform 1.5+ | creates the plane under test | `terraform version` | v1.17.2 |
 | make, git, curl | automation and scripts | `make --version` | |
-| Python 3.10+ with PyYAML | the `macon` command | `python3 -c 'import yaml'` | |
+| Python 3.10+ with PyYAML | the `macon` command; it also creates the cluster | `python3 -c 'import yaml'` | |
 | GitHub CLI (optional) | only to publish the repo | `gh --version` | |
+| Terraform 1.5+ (optional) | only for the AWS path of [04-cloud.md](04-cloud.md) (`deploy/aws/`); the local testbed does not use it | `terraform version` | |
 
 You do not need to install k6 or SPADE yourself: they run inside containers.
 
@@ -264,12 +265,7 @@ terminal, not in PowerShell, except where it says PowerShell.
 
    **What you should see:** `k3d version` and `kubectl version --client` print versions.
 
-4. Terraform: install it from the official HashiCorp page
-   (https://developer.hashicorp.com/terraform/install).
-
-   **What you should see:** `terraform version` prints `Terraform v1.5` or newer.
-
-5. Optional, only if you want to publish to GitHub: install the GitHub CLI
+4. Optional, only if you want to publish to GitHub: install the GitHub CLI
    (https://cli.github.com/). Check with `gh --version`.
 
 ### macOS
@@ -281,15 +277,23 @@ terminal, not in PowerShell, except where it says PowerShell.
    brew install k3d kubectl git make python
    ```
 
-3. Terraform: install it from the official HashiCorp page
-   (https://developer.hashicorp.com/terraform/install), which also explains the Homebrew way.
-
 **What you should see:** `docker version`, `docker compose version`,
-`k3d version`, `kubectl version --client` and `terraform version` all print versions.
+`k3d version` and `kubectl version --client` all print versions.
+
+### Optional: Terraform (only for AWS)
+
+You do **not** need Terraform to run the testbed on your computer: the `macon`
+command (Python) creates the cluster. Terraform is used only by the AWS module
+in `deploy/aws/`, explained in [04-cloud.md](04-cloud.md). If you plan to use
+it, install Terraform 1.5 or newer from the official HashiCorp page
+(https://developer.hashicorp.com/terraform/install).
+
+**What you should see:** `terraform version` prints `Terraform v1.5` or newer.
 
 ### Install Python packages
 
-The `macon` command needs only one Python package, **PyYAML** (exact version in
+The `macon` command (which also creates the cluster) needs only one Python
+package, **PyYAML** (exact version in
 `macon/requirements.txt`: `PyYAML==6.0.4`). Do this **after** you have the code
 (section 1.4), from the repository folder.
 
@@ -325,7 +329,7 @@ python3 -m macon --help
 ```
 
 **What you should see:** `yaml ok`, then a usage text that lists
-`validate, topology, tfvars, plan, verify, up, down, run, report`.
+`validate, topology, plan, verify, up, down, run, infra, report`.
 
 ### Check everything: `make preflight`
 
@@ -335,9 +339,9 @@ From the repository folder:
 make preflight
 ```
 
-It checks that `docker`, `k3d`, `kubectl`, `make` and `curl` are installed,
-that the Docker daemon (the background part of Docker) answers, and that
-Docker Compose v2 is present.
+It checks that `docker`, `k3d`, `kubectl`, `make`, `curl` and `python3` are
+installed, that the Docker daemon (the background part of Docker) answers,
+that Docker Compose v2 is present, and that Python can import PyYAML.
 
 **What you should see:**
 
@@ -348,13 +352,14 @@ Checking prerequisites...
   [ok]      kubectl
   [ok]      make
   [ok]      curl
+  [ok]      python3
   [ok]      docker daemon reachable
   [ok]      docker compose v2
+  [ok]      python3 PyYAML
 All good.
 ```
 
-`make preflight` does **not** check Terraform, Python or PyYAML. Check those by
-hand with `terraform version` and `python3 -c 'import yaml'`.
+Run it with the venv active (`. .venv/bin/activate`), or the PyYAML check fails.
 
 > **If it fails**
 >
@@ -370,7 +375,9 @@ hand with `terraform version` and `python3 -c 'import yaml'`.
 >   open a new terminal.
 > - `error: externally-managed-environment` from `pip`: you skipped the venv.
 >   Run the three venv commands above.
-> - `No module named yaml`: the venv is not active. Run `. .venv/bin/activate`.
+> - `[missing] PyYAML` or `No module named yaml`: the venv is not active. Run
+>   `. .venv/bin/activate` (and `pip install -r macon/requirements.txt` if you
+>   never did).
 
 ---
 
@@ -389,7 +396,7 @@ cd macon-testbed
 
 **What you should see:** `Cloning into 'macon-testbed'...` and then a prompt
 inside the new folder. `ls` shows `Makefile`, `README.md`, `compose.yaml`,
-`infra`, `macon`, `scenarios` and more.
+`deploy`, `macon`, `scenarios` and more.
 
 Now do "Install Python packages" (section 1.3) if you have not yet, then run
 `make preflight`.
@@ -482,15 +489,25 @@ python3 -m macon topology scenarios/current-7.yaml
 
 **What you should see:** `nodes: 7 workers`, a table with `edge-1` to
 `edge-4`, `fog-1`, `fog-2`, `cloud-1`, the domains `d1` and `d2`, 21 links,
-and a last line `terraform: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000`.
+and the last two lines
 
-**Why `make verify` and `make cluster-up` need the same values.** Terraform
-remembers how the cluster was created. `make verify` checks the running cluster
+```
+infra: backend k3d, k3d cluster continuum (`macon infra plan` previews the changes)
+make: FOG=2 EDGE_PER_FOG=2 CLOUD=1 RAM_BUDGET_MB=13000
+```
+
+The `make:` line gives the `local.mk` values that build the same cluster.
+
+**Why `make verify` and `make cluster-up` need the same values.** `make
+cluster-up` compares the values it is given with the running cluster and
+changes only what differs (it also remembers what it applied last, in
+`infra/.generated/state-continuum.json`). `make verify` checks the running cluster
 against the values it is given. If you create the cluster with 7 workers and
 run `make verify` with other values, the checks compare against the wrong
-topology and fail. And if you run `make cluster-up` with different values,
-Terraform sees a change and **recreates the cluster** (the applications are
-deployed again). Keeping the values in `local.mk` avoids both problems,
+topology and fail. And if you run `make cluster-up` with a different number of
+nodes, it **recreates the cluster** (the applications are deployed again).
+`make cluster-plan` shows what `make cluster-up` would change, without changing
+anything. Keeping the values in `local.mk` avoids both problems,
 because every `make` command reads the same file.
 
 > **If it fails**
@@ -500,10 +517,10 @@ because every `make` command reads the same file.
 >   in the repository folder, or a line is mistyped. Run `cat local.mk` and
 >   compare with the block above.
 > - Later, `make cluster-up` (or `make topology`) stops with
->   `Worker memory ceilings add up to ... MB, above ram_budget_mb`: raise
+>   `invalid scenario: topology: worker memory ceilings add up to ... MB, above ram_budget_mb`: raise
 >   `RAM_BUDGET_MB` in `local.mk`, or use fewer nodes. With little RAM, start
 >   with the default (no `local.mk`: 1 edge, 1 fog, 1 cloud).
-> - It says `The cluster needs between 2 and 16 workers`: change the counts so
+> - It says `... workers; the cluster needs between 2 and 16`: change the counts so
 >   that `FOG x EDGE_PER_FOG + FOG + CLOUD` (the `workers:` line of
 >   `make show-config`) is between 2 and 16.
 

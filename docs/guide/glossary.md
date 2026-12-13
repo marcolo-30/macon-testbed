@@ -32,8 +32,9 @@ In this repo: the `arms:` list of a scenario file (`docs/scenario.md`).
 A Linux feature that limits how much CPU and memory a process may use. The
 testbed uses it to make each node "small" or "big", even though all nodes run
 on the same computer.
-In this repo: the per-tier limits in `infra/variables.tf` (`tier_profiles`),
-applied by `infra/main.tf` to the node containers.
+In this repo: the per-tier limits in `macon/infra/defaults.py`
+(`TIER_PROFILES`), applied by the k3d infra backend (`macon/infra/k3d.py`) to
+the node containers.
 
 **Cloud**
 The top tier of the continuum: few, big nodes, far from the users (high
@@ -45,7 +46,7 @@ In this repo: nodes `cloud-1`, `cloud-2`, ...; `clouds:` in a scenario,
 A group of machines (nodes) managed together by Kubernetes. Here the whole
 cluster runs on your computer, inside Docker containers.
 In this repo: the k3d cluster `continuum`, created by `make cluster-up`
-(`infra/`).
+(`macon/infra/k3d.py`), or a cluster you already have (see *Infra backend*).
 
 **Collector (OTel Collector)**
 The central OpenTelemetry service that receives metrics from every node and
@@ -77,8 +78,8 @@ In this repo: `agent/cnp.py`; protocol in `agent/README.md`.
 The chain of computing places between the user and the data center: small
 edge devices near the user, fog nodes in the middle, and the cloud far away.
 The further away, the bigger the node and the higher the latency.
-In this repo: the cluster built by `infra/`; topology in the main
-`README.md`.
+In this repo: the cluster built by `make cluster-up` (`macon/infra/`);
+topology in the main `README.md`.
 
 **Control plane**
 The Kubernetes node that runs the cluster's own services (scheduler, DNS). It
@@ -175,11 +176,25 @@ The packaged file a container is started from. Local images are built and
 then copied into the cluster with `k3d image import`.
 In this repo: for example `macon-agent:dev`, `hello:dev`.
 
+**Infra backend**
+The part of the `macon` command that creates or connects the plane under test.
+There are two. **k3d** (the default) builds the emulated continuum on your
+computer: node containers, CPU / memory limits, labels and netem. **existing**
+uses a Kubernetes cluster you already have (for example k3s on Raspberry Pis):
+it labels the nodes and adds the measurement layer, but sets no CPU limits.
+Both compare the scenario with the live cluster and change only what differs;
+`macon plan` (or `make cluster-plan`) shows those changes without applying
+them.
+In this repo: `macon/infra/` (`k3d.py`, `existing.py`, defaults in
+`defaults.py`); the `infra:` block of a scenario (`docs/scenario.md`);
+`python3 -m macon infra up|down|plan|status|netem|topology`; real machines in
+[04-cloud.md](04-cloud.md).
+
 **Jitter**
 How much the latency of a link varies around its average. A link with 10 ms
 RTT and 2 ms jitter sometimes takes 8 ms, sometimes 12 ms.
-In this repo: `jitter_ms` in `link_profiles` (`infra/variables.tf`, or a
-scenario).
+In this repo: `jitter_ms` in the link profiles (`macon/infra/defaults.py`,
+or a scenario).
 
 **Job**
 A Kubernetes object that runs a program until it finishes (instead of keeping
@@ -190,7 +205,7 @@ In this repo: the k6 Jobs created by `macon run` and `make load-run`.
 A tool that runs a small Kubernetes (k3s) inside Docker containers: each
 container acts as one node. It makes a multi-node cluster possible on one
 computer.
-In this repo: called by Terraform in `infra/main.tf`; cluster name
+In this repo: called by the k3d infra backend (`macon/infra/k3d.py`); cluster name
 `continuum`; node containers `k3d-continuum-agent-0`, `-1`, ...
 
 **k6**
@@ -215,7 +230,7 @@ In this repo:
 A system that runs containers on a group of machines: it decides where each
 container runs, restarts it if it fails, and connects them. MACON moves
 components by telling Kubernetes on which node to run them.
-In this repo: manifests in `k8s/`; the cluster from `infra/`.
+In this repo: manifests in `k8s/`; the cluster from `make cluster-up`.
 
 **Label (node label)**
 A key-value tag on a Kubernetes object. Nodes are identified by labels, not
@@ -226,7 +241,7 @@ In this repo: table "Node identity" in the main `README.md`.
 **Link profile**
 The design values of the network between two kinds of nodes: RTT, jitter,
 loss and an optional rate limit. They are assumptions, not measurements.
-In this repo: `link_profiles` in `infra/variables.tf`; a scenario can override
+In this repo: `LINK_PROFILES` in `macon/infra/defaults.py`; a scenario can override
 them (`topology.link_profiles`, see `scenarios/hetero.yaml`).
 
 **Load profile**
@@ -287,7 +302,8 @@ In this repo: created by `macon up`.
 A Linux network emulator (`tc netem`) that adds delay, jitter and loss to
 network traffic. The testbed uses it to make links between nodes look far
 apart. The rules are lost when Docker or the computer restarts.
-In this repo: `scripts/netem-apply.sh`; restore with `make netem-reapply`.
+In this repo: applied by the k3d infra backend (`macon/infra/k3d.py`, same
+rules as `scripts/netem-apply.sh`); restore with `make netem-reapply`.
 
 **netprobe**
 A small program on every node that measures the TCP connect time to every
@@ -305,7 +321,7 @@ In this repo: `edge-N`, `fog-N`, `cloud-N`; `make status` lists them.
 The hardware class of a node: its name, CPU quota and memory ceiling.
 Defaults: edge `rpi` 1 CPU / 1 GB, fog `gateway` 2 CPU / 2 GB, cloud `vm`
 4 CPU / 4 GB. One profile name means one CPU quota.
-In this repo: `tier_profiles` in `infra/variables.tf`; per node in a scenario
+In this repo: `TIER_PROFILES` in `macon/infra/defaults.py`; per node in a scenario
 (`topology.nodes`, see `scenarios/hetero.yaml`).
 
 **nodeSelector**
@@ -329,7 +345,8 @@ In this repo: `seeds:` in a scenario; `macon report` pairs the runs by seed.
 **Plane under test**
 The part of the testbed where the experiment happens: the cluster with its
 nodes, links, apps and agents.
-In this repo: `infra/` (Terraform), `make cluster-up` / `make cluster-down`.
+In this repo: `macon/infra/` (see *Infra backend*), `make cluster-up` /
+`make cluster-down`.
 
 **Pod**
 The smallest thing Kubernetes runs: one or more containers that live together
@@ -440,11 +457,10 @@ In this repo: `macon/health.py`; example in `docs/results/ub-4arms/README.md`
 (seed 12).
 
 **Terraform**
-A tool that creates infrastructure from description files and remembers what
-it created (its "state"). Here it creates the k3d cluster, the limits, the
-netem rules and the OTel agents by calling other command-line tools.
-In this repo: `infra/` (cluster) and `workloads/` (the v0.3 app), each with
-its own state; `make cluster-up`, `make cluster-plan`.
+A tool that creates infrastructure from description files. The local testbed
+does not use it any more (since v0.9 the `macon` command does that job, see
+*Infra backend*); you need it only for the optional AWS module.
+In this repo: `deploy/aws/` ([04-cloud.md](04-cloud.md), Part B).
 
 **Tier**
 The level of a node in the continuum: `edge`, `fog` or `cloud`.
