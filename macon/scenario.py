@@ -9,6 +9,7 @@ import re
 import yaml
 
 from macon import topology
+from macon.infra import defaults as infra_defaults
 
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 FOG_RE = re.compile(r"^fog-([1-9][0-9]*)$")
@@ -18,6 +19,7 @@ ARMS = ("none", "cloud", "reactive")  # plus any policy in agent/policies/ (proa
 QOS_TERMS = ("latency", "throughput", "errors")
 DEFAULT_RAM_BUDGET_MB = 13000
 DEFAULT_LOAD = {"profile": "ramp", "seed": 1, "scale": 1.0}
+HOSTPORT_RE = re.compile(r"^[A-Za-z0-9.-]+:[0-9]{1,5}$")
 
 
 class ScenarioError(Exception):
@@ -70,7 +72,7 @@ def _node_values(spec, where, allowed=topology.NODE_FIELDS):
 
 
 def _tier_profiles(raw):
-    """variables.tf defaults with the scenario's partial per-tier values merged over them."""
+    """Design defaults with the scenario's partial per-tier values merged over them."""
     tiers = {t: dict(v) for t, v in topology.tier_profiles().items()}
     if raw is None:
         return tiers
@@ -83,7 +85,7 @@ def _tier_profiles(raw):
 
 
 def _link_profiles(raw):
-    """variables.tf defaults with the scenario's partial per-relation values merged over them."""
+    """Design defaults with the scenario's partial per-relation values merged over them."""
     links = {k: dict(v) for k, v in topology.link_profiles().items()}
     if raw is None:
         return links
@@ -334,12 +336,61 @@ def _agents(raw, repo):
     return out
 
 
+def _hostport(value, where):
+    if not isinstance(value, str) or not HOSTPORT_RE.match(value):
+        _fail(f"{where}: expected <host>:<port>, got {value!r}")
+    return value
+
+
+def _url(value, where):
+    if not isinstance(value, str) or not re.match(r"^https?://[^\s/]+", value):
+        _fail(f"{where}: expected an http(s):// URL, got {value!r}")
+    return value.rstrip("/")
+
+
+def _infra(raw, repo):
+    """infra block: where the cluster runs. Defaults filled (docs/scenario.md, "Infrastructure")."""
+    raw = {"backend": "k3d"} if raw is None else raw
+    if not isinstance(raw, dict):
+        _fail("infra: expected a mapping such as {backend: k3d}")
+    backend = raw.get("backend", "k3d")
+    if backend == "k3d":
+        _keys(raw, "infra", ("backend", "cluster_name", "docker_network", "collector", "prometheus_url"))
+        name = _name(raw.get("cluster_name", infra_defaults.CLUSTER_NAME), "infra.cluster_name", max_len=32)
+        network = raw.get("docker_network", infra_defaults.DOCKER_NETWORK)
+        if not isinstance(network, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", network):
+            _fail(f"infra.docker_network: expected a Docker network name, got {network!r}")
+        return {"backend": "k3d", "cluster_name": name, "docker_network": network,
+                "kubeconfig": str(repo / "infra" / ".generated" / f"kubeconfig-{name}.yaml"),
+                "collector": _hostport(raw.get("collector", infra_defaults.K3D_COLLECTOR), "infra.collector"),
+                "prometheus_url": _url(raw.get("prometheus_url", infra_defaults.PROMETHEUS_URL),
+                                       "infra.prometheus_url")}
+    if backend == "existing":
+        _keys(raw, "infra", ("backend", "kubeconfig", "collector", "prometheus_url", "label_nodes"),
+              required=("kubeconfig", "collector"))
+        kc = raw["kubeconfig"]
+        if not isinstance(kc, str) or not kc:
+            _fail("infra.kubeconfig: expected the path of a kubeconfig file")
+        kc = os.path.expanduser(kc)
+        label = raw.get("label_nodes", False)
+        if not isinstance(label, bool):
+            _fail("infra.label_nodes: expected true or false")
+        return {"backend": "existing",
+                "kubeconfig": kc if os.path.isabs(kc) else str(repo / kc),
+                "collector": _hostport(raw["collector"], "infra.collector"),
+                "prometheus_url": _url(raw.get("prometheus_url", infra_defaults.PROMETHEUS_URL),
+                                       "infra.prometheus_url"),
+                "label_nodes": label}
+    _fail(f"infra.backend: must be 'k3d' or 'existing' (got {backend!r})")
+
+
 def resolve(raw, path, repo=topology.REPO):
     """Validate a parsed scenario (dict) and return the resolved plain-dict form."""
-    _keys(raw, "scenario", ("name", "topology", "domains", "apps", "agents", "arms", "seeds"),
+    _keys(raw, "scenario", ("name", "topology", "infra", "domains", "apps", "agents", "arms", "seeds"),
           required=("name", "topology"))
     name = _name(raw["name"], "name", max_len=40)
     fogs, clouds, budget, design, node_over = _topology(raw["topology"])
+    infra = _infra(raw.get("infra"), repo)
     nodes = _nodes(fogs, clouds)
     _apply_node_values(nodes, design, node_over)
 
@@ -380,6 +431,7 @@ def resolve(raw, path, repo=topology.REPO):
     return {
         "name": name,
         "topology": dict({"ram_budget_mb": budget}, **design),
+        "infra": infra,
         "nodes": nodes,
         "domains": domains,
         "clouds": [n["name"] for n in nodes if n["tier"] == "cloud"],
@@ -389,6 +441,24 @@ def resolve(raw, path, repo=topology.REPO):
         "seeds": list(seeds),
         "path": os.path.abspath(path),
     }
+
+
+def from_counts(fog, edges_per_fog, cloud, ram_budget_mb=infra_defaults.RAM_BUDGET_MB, infra=None,
+                name="counts"):
+    """Resolved scenario of a uniform hierarchy: what `make cluster-up FOG= EDGE_PER_FOG= CLOUD=`
+    builds (fog-1..N with edges_per_fog edges each, cloud-1..M, design defaults).
+
+    Same rules as the old Terraform variables: fog >= 1, edges_per_fog >= 1, cloud >= 0.
+    """
+    fog = _int(fog, "FOG", 1)
+    edges_per_fog = _int(edges_per_fog, "EDGE_PER_FOG", 1)
+    cloud = _int(cloud, "CLOUD", 0)
+    raw = {"name": name,
+           "topology": {"fogs": {f"fog-{i}": {"edges": edges_per_fog} for i in range(1, fog + 1)},
+                        "clouds": cloud, "ram_budget_mb": _int(ram_budget_mb, "RAM_BUDGET_MB", 1)}}
+    if infra:
+        raw["infra"] = infra
+    return resolve(raw, "Makefile")
 
 
 def load(path):

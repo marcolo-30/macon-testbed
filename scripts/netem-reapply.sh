@@ -1,22 +1,11 @@
 #!/usr/bin/env bash
 # Re-apply the per-link latency rules (tc netem), lost when Docker or the host restarts.
-# Plans first and applies only if the plan touches nothing but null_resource.netem[*],
-# so a topology that differs from the cluster's (TF_VAR_*) can never recreate it.
-# Usage: make netem-reapply   (DRY_RUN=1: plan and check only)
+# Only nodes whose live tc rules are missing or differ are touched; it refuses when the
+# cluster differs from the topology in anything else (node set, labels, limits).
+# Usage: make netem-reapply   (DRY_RUN=1: report only). Topology: FOG, EDGE_PER_FOG, CLOUD
+# (and RAM_BUDGET_MB) as for cluster-up; make exports them from local.mk.
 set -euo pipefail
-cd "$(dirname "$0")/../infra"
-R=$(terraform state list | grep '^null_resource.netem' | sed 's/^/-replace=/' || true)
-[ -n "$R" ] || { echo "no netem resources in the Terraform state (make cluster-up first)"; exit 1; }
-PLAN=$(mktemp)
-trap 'rm -f "$PLAN"' EXIT
-# shellcheck disable=SC2086
-terraform plan -input=false -no-color -out="$PLAN" -target=null_resource.netem $R >/dev/null
-OTHER=$(terraform show -no-color "$PLAN" | grep -E '^  # ' | grep -v '^  # null_resource\.netem\[[0-9]*\] will be replaced' || true)
-if [ -n "$OTHER" ]; then
-  echo "ABORTED: the plan would change more than netem (is the topology the cluster's? same FOG/EDGE_PER_FOG/CLOUD as cluster-up):"
-  echo "$OTHER"
-  exit 1
-fi
-echo "plan: only netem rules ($(echo "$R" | wc -w) nodes)"
-[ "${DRY_RUN:-0}" = 1 ] && exit 0
-terraform apply -input=false -no-color "$PLAN" | tail -1
+cd "$(dirname "$0")/.."
+ARGS=(--fog "${FOG:-1}" --edge-per-fog "${EDGE_PER_FOG:-1}" --cloud "${CLOUD:-1}" --ram-budget-mb "${RAM_BUDGET_MB:-9000}")
+[ "${DRY_RUN:-0}" = 1 ] && ARGS+=(--dry-run)
+exec python3 -m macon infra netem "${ARGS[@]}"

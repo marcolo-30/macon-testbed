@@ -1,63 +1,40 @@
-"""Nodes, links and the Terraform inputs of a scenario.
+"""Nodes, links and the cluster inputs of a scenario.
 
-The default tier and link profiles are read from infra/variables.tf, so there is
-one source of truth for the design values. A scenario may override them
+The default tier and link profiles live in macon/infra/defaults.py (they used
+to be the defaults of infra/variables.tf). A scenario may override them
 (topology.tier_profiles / link_profiles / per-node cpus, memory_mb, profile);
 the resolved scenario then carries the effective values, and every function
 here uses them. scripts/verify.sh receives the same values through
 DESIGN_LINKS_JSON / DESIGN_NODES_JSON (verify_env).
+
+The TF_VAR_* helpers (make_vars, extra_env, tf_env) describe the same inputs for
+the legacy Terraform code in infra/ (`macon tfvars`); the cluster itself is
+managed by macon/infra/ now.
 """
 import json
-import re
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-VARIABLES_TF = REPO / "infra" / "variables.tf"
+from macon.infra import defaults
 
-_TIER_RE = re.compile(r'^\s*(edge|fog|cloud)\s*=\s*\{\s*profile\s*=\s*"([^"]+)"\s*,\s*cpus\s*=\s*([0-9.]+)\s*,'
-                      r'\s*memory_mb\s*=\s*([0-9]+)\s*\}', re.M)
-_LINK_RE = re.compile(r'^\s*"([a-z-]+)"\s*=\s*\{\s*rtt_ms\s*=\s*([0-9.]+)\s*,\s*jitter_ms\s*=\s*([0-9.]+)\s*,'
-                      r'\s*loss_pct\s*=\s*([0-9.]+)\s*(?:,\s*rate_mbit\s*=\s*([0-9.]+)\s*)?\}', re.M)
-LINK_KEYS = ("edge-fog-same", "edge-fog-other", "edge-edge-same", "edge-edge-other",
-             "fog-fog", "cloud-fog", "cloud-edge", "cloud-cloud")
+REPO = Path(__file__).resolve().parent.parent
+
+LINK_KEYS = tuple(defaults.LINK_PROFILES)
 TIERS = ("edge", "fog", "cloud")
 NODE_FIELDS = ("profile", "cpus", "memory_mb")
 
 
-def _num(s):
-    f = float(s)
-    return int(f) if f.is_integer() else f
+def tier_profiles():
+    """{tier: {"profile", "cpus", "memory_mb"}}: the design defaults (a copy)."""
+    return defaults.tier_profiles()
 
 
-def _block(text, var):
-    start = text.index(f'variable "{var}"')
-    end = text.find('\nvariable "', start + 1)
-    return text[start:end if end > 0 else len(text)]
-
-
-def tier_profiles(path=VARIABLES_TF):
-    """{tier: {"profile", "cpus", "memory_mb"}} from the tier_profiles default."""
-    found = {m[0]: {"profile": m[1], "cpus": _num(m[2]), "memory_mb": int(m[3])}
-             for m in _TIER_RE.findall(_block(path.read_text(), "tier_profiles"))}
-    missing = {"edge", "fog", "cloud"} - set(found)
-    if missing:
-        raise RuntimeError(f"{path}: tier_profiles default not understood (missing {', '.join(sorted(missing))})")
-    return found
-
-
-def link_profiles(path=VARIABLES_TF):
-    """{relation: {"rtt_ms", "jitter_ms", "loss_pct", "rate_mbit"}} from the link_profiles default."""
-    found = {m[0]: {"rtt_ms": _num(m[1]), "jitter_ms": _num(m[2]), "loss_pct": _num(m[3]),
-                    "rate_mbit": _num(m[4] or 0)}
-             for m in _LINK_RE.findall(_block(path.read_text(), "link_profiles"))}
-    missing = set(LINK_KEYS) - set(found)
-    if missing:
-        raise RuntimeError(f"{path}: link_profiles default not understood (missing {', '.join(sorted(missing))})")
-    return found
+def link_profiles():
+    """{relation: {"rtt_ms", "jitter_ms", "loss_pct", "rate_mbit"}}: the design defaults (a copy)."""
+    return defaults.link_profiles()
 
 
 def relation(a, b):
-    """Link profile key of two nodes, as in infra/main.tf (group = own fog for edges and fogs)."""
+    """Link profile key of two nodes (group = own fog for edges and fogs, none for clouds)."""
     def group(n):
         return n["parent"] if n["tier"] == "edge" else (n["name"] if n["tier"] == "fog" else "")
     tiers = "-".join(sorted([a["tier"], b["tier"]]))
@@ -67,12 +44,12 @@ def relation(a, b):
 
 
 def effective_tiers(scenario):
-    """The scenario's tier profiles (the variables.tf defaults when it has none)."""
+    """The scenario's tier profiles (the design defaults when it has none)."""
     return scenario.get("topology", {}).get("tier_profiles") or tier_profiles()
 
 
 def effective_links(scenario):
-    """The scenario's link profiles (the variables.tf defaults when it has none)."""
+    """The scenario's link profiles (the design defaults when it has none)."""
     return scenario.get("topology", {}).get("link_profiles") or link_profiles()
 
 
@@ -83,7 +60,7 @@ def node_profile(scenario, node, tiers=None):
 
 
 def overrides(scenario):
-    """What differs from the infra/variables.tf defaults: (tiers?, links?, [nodes with own values])."""
+    """What differs from the design defaults: (tiers?, links?, [nodes with own values])."""
     tiers = effective_tiers(scenario)
     custom = [n["name"] for n in scenario["nodes"]
               if node_profile(scenario, n, tiers) != {k: tiers[n["tier"]][k] for k in NODE_FIELDS}]
@@ -207,6 +184,11 @@ def verify_env(scenario):
             "DESIGN_NODES_JSON": json.dumps(nodes, separators=(",", ":"))}
 
 
+def cluster_name(scenario):
+    """Name of the k3d cluster of a scenario (infra.cluster_name; default continuum)."""
+    return (scenario.get("infra") or {}).get("cluster_name") or defaults.CLUSTER_NAME
+
+
 def live_diff(scenario, live_nodes):
     """Differences between the scenario workers and the live cluster.
 
@@ -217,7 +199,7 @@ def live_diff(scenario, live_nodes):
     """
     diffs = []
     tiers = effective_tiers(scenario)
-    want = {f"k3d-continuum-agent-{i}": n for i, n in enumerate(scenario["nodes"])}
+    want = {f"k3d-{cluster_name(scenario)}-agent-{i}": n for i, n in enumerate(scenario["nodes"])}
     for k in sorted(set(want) | set(live_nodes), key=lambda s: int(s.rsplit("-", 1)[1])):
         w, have = want.get(k), live_nodes.get(k)
         wt = (w["name"], w["tier"], w["parent"] or "") if w else None

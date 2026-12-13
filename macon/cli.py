@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 
-from macon import runner, topology
+from macon import infra, runner, scenario as scenario_mod, topology
 from macon.scenario import ScenarioError, load
 
 
@@ -16,7 +16,7 @@ def cmd_topology(sc, args):
     tiers_changed, links_changed, custom = topology.overrides(sc)
     mv, counts_only = topology.make_vars(sc)
     print(f"scenario {sc['name']} ({sc['path']})")
-    src = "design values from the scenario" if tiers_changed or custom else "tier profiles from infra/variables.tf"
+    src = "design values from the scenario" if tiers_changed or custom else "default tier profiles"
     print(f"\nnodes: {len(sc['nodes'])} workers ({src}; * = own values; k3d container in brackets)")
     for i, n in enumerate(sc["nodes"]):
         p = topology.node_profile(sc, n)
@@ -31,7 +31,7 @@ def cmd_topology(sc, args):
     print(f"clouds: {', '.join(sc['clouds']) or 'none'}"
           f"{' (one monitor-only agent each)' if sc['clouds'] and sc['agents']['cloud_agent'] else ''}")
     links = topology.links(sc)
-    src = "design values from the scenario" if links_changed else "design values from infra/variables.tf"
+    src = "design values from the scenario" if links_changed else "default design values"
     print(f"\nlinks: {len(links)} ({src}; RTT split in half per direction)")
     for link in links:
         rate = f"{link['rate_mbit']} Mbit/s" if link["rate_mbit"] else "no rate limit"
@@ -45,9 +45,11 @@ def cmd_topology(sc, args):
               f"qos {a['qos']['kind']}, load {a['load']['profile']} x{a['load']['scale']}")
     print(f"agents: policy {sc['agents']['policy']} params {json.dumps(sc['agents']['params'])}")
     print(f"runs: arms {sc['arms']} x seeds {sc['seeds']}")
-    extra = sorted(topology.extra_env(sc))
-    print("\nterraform: " + " ".join(f"{k}={v}" for k, v in mv.items())
-          + ("" if counts_only else f" + {', '.join(extra)} (see `macon tfvars`)"))
+    inf = sc.get("infra") or {"backend": "k3d"}
+    where = f"k3d cluster {inf.get('cluster_name')}" if inf["backend"] == "k3d" else f"kubeconfig {inf.get('kubeconfig')}"
+    print(f"\ninfra: backend {inf['backend']}, {where} (`macon infra plan` previews the changes)")
+    if counts_only:
+        print("make: " + " ".join(f"{k}={v}" for k, v in mv.items()))
     return 0
 
 
@@ -67,15 +69,58 @@ def cmd_tfvars(sc, args):
 
 
 def cmd_plan(sc, args):
-    """terraform plan of infra/ with the scenario's inputs (read-only)."""
-    env = dict(os.environ)
-    for k in topology.EXTRA_TF_VARS:
-        env.pop(k, None)
-    env.update(topology.tf_env(sc))
-    infra = str(topology.REPO / "infra")
-    subprocess.run(["terraform", f"-chdir={infra}", "init", "-input=false"], env=env, check=True,
-                   stdout=subprocess.DEVNULL)
-    return subprocess.run(["terraform", f"-chdir={infra}", "plan", "-input=false", "-no-color"], env=env).returncode
+    """What the infra backend would change to match the scenario (read-only)."""
+    changes = infra.of(sc).plan(sc)
+    if not changes:
+        print("no changes: the cluster matches the scenario")
+    for c in changes:
+        print(f"  - {c}")
+    return 0
+
+
+def infra_scenario(args):
+    """The scenario of `macon infra`: a file, or the Makefile counts (--fog/--edge-per-fog/--cloud)."""
+    counts = (args.fog, args.edge_per_fog, args.cloud)
+    if args.scenario:
+        if any(c is not None for c in counts):
+            raise ScenarioError("give a scenario file or --fog/--edge-per-fog/--cloud, not both")
+        sc = load(args.scenario)
+    else:
+        if any(c is None for c in counts):
+            raise ScenarioError("give a scenario file, or all of --fog, --edge-per-fog and --cloud")
+        sc = scenario_mod.from_counts(args.fog, args.edge_per_fog, args.cloud,
+                                      args.ram_budget_mb if args.ram_budget_mb is not None else
+                                      scenario_mod.infra_defaults.RAM_BUDGET_MB)
+    if args.cluster_name:
+        if sc["infra"]["backend"] != "k3d":
+            raise ScenarioError("--cluster-name only applies to the k3d backend")
+        block = {k: v for k, v in sc["infra"].items() if k != "kubeconfig"}
+        block["cluster_name"] = args.cluster_name
+        sc["infra"] = scenario_mod._infra(block, topology.REPO)
+    return sc
+
+
+def cmd_infra(sc, args):
+    be = infra.of(sc)
+    if args.action == "topology":
+        return cmd_topology(sc, args)
+    if args.action == "plan":
+        return cmd_plan(sc, args)
+    if args.action == "up":
+        print(f"kubeconfig: {be.up(sc, yes=args.yes)}")
+        return 0
+    if args.action == "down":
+        be.down(sc)
+        return 0
+    if args.action == "status":
+        be.status(sc)
+        return 0
+    if args.action == "netem":
+        if not hasattr(be, "netem"):
+            raise RuntimeError(f"backend {sc['infra']['backend']} has no netem")
+        be.netem(sc, dry_run=args.dry_run)
+        return 0
+    raise RuntimeError(f"unknown infra action {args.action}")
 
 
 def cmd_verify(sc, args):
@@ -148,7 +193,7 @@ def parser():
     add("topology", cmd_topology, "preview nodes, domains, links and RAM (applies nothing)")
     s = add("tfvars", cmd_tfvars, "print the Terraform inputs of infra/ for the scenario")
     s.add_argument("--format", choices=("env", "json"), default="env")
-    add("plan", cmd_plan, "terraform plan of infra/ with the scenario's inputs (applies nothing)")
+    add("plan", cmd_plan, "what the infra backend would change in the cluster (applies nothing)")
     s = add("verify", cmd_verify, "make verify against the scenario's nodes, limits and design RTTs (read-only)")
     s.add_argument("--dry-run", action="store_true", help="print the command and its environment only")
     s = add("up", cmd_up, "cluster (if it differs, with --yes) + apps + agents")
@@ -165,6 +210,18 @@ def parser():
     s.add_argument("--allow-dirty", action="store_true", help="run with uncommitted changes")
     s.add_argument("--post-s", type=int, default=60, help="recovery time after the load (s)")
     s.add_argument("--settle-s", type=int, default=30, help="idle time after resetting the apps (s)")
+    s = sub.add_parser("infra", help="the cluster alone: up | down | plan | status | netem | topology "
+                                     "(a scenario file, or the make counts --fog/--edge-per-fog/--cloud)")
+    s.add_argument("action", choices=("up", "down", "plan", "status", "netem", "topology"))
+    s.add_argument("scenario", nargs="?", help="scenario YAML file (or the counts below)")
+    s.add_argument("--fog", type=int, help="FOG: number of fog nodes")
+    s.add_argument("--edge-per-fog", type=int, help="EDGE_PER_FOG: edges under each fog")
+    s.add_argument("--cloud", type=int, help="CLOUD: number of cloud nodes")
+    s.add_argument("--ram-budget-mb", type=int, help="RAM_BUDGET_MB (default 9000 with the counts)")
+    s.add_argument("--cluster-name", help="k3d cluster name (default: the scenario's, else continuum)")
+    s.add_argument("--yes", action="store_true", help="up: allow recreating the cluster")
+    s.add_argument("--dry-run", action="store_true", help="netem: only say which nodes miss their rules")
+    s.set_defaults(fn=cmd_infra)
     s = add("report", cmd_report, "per-run QoS, migrations and cost, arms compared by seed (Wilcoxon)")
     s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     s.add_argument("--keep-stalled", action="store_true", help="keep runs during which the testbed stalled")
@@ -174,7 +231,7 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        sc = load(args.scenario)
+        sc = infra_scenario(args) if args.cmd == "infra" else load(args.scenario)
     except ScenarioError as e:
         print(f"invalid scenario: {e}", file=sys.stderr)
         return 2
