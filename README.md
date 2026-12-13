@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.10.5` (2026-12-13)
+**Current version:** `v0.10.6` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -31,6 +31,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.10.3` | `macon tools install`: the pinned k3d, kubectl and docker buildx without sudo (sha256 checked, versions in `macon/tools.lock.yaml`), `macon doctor` points to it and warns on untested versions; quiet output by default (docker, k3d and compose only show their last lines when they fail; `macon -v` shows everything); an interrupted cluster creation no longer stops `macon selftest --clean` | Done |
 | `v0.10.4` | `macon setup`: checks the machine and installs what is missing (Docker Engine + compose v2 with apt, the docker group, curl, the tested k3d / kubectl / buildx), asking first; one-line installer `scripts/install.sh` (Python venv package, venv, macon, then `macon setup`); progress on long steps: bars with % for the load, settling and recovery, a counter with the usual duration for cluster creation, image builds and apt, `[i/N]` steps in the self-test and the suite, and the time left in a series of runs | Done |
 | `v0.10.5` | Images are downloaded into the nodes before a series of runs, with a % bar (a fresh machine started its first load 9 min late waiting for the k6 image; a migration to a node without the image would add the download to its recovery time); the load bar is timed from k6's real start and the manifest records it (`times.load_running`); `macon status` shows what the testbed is doing from any terminal; `macon doctor` checks free disk; the kubelet acts on disk pressure only when the disk is almost full (new clusters), and `macon selftest --clean` imports a missing local image again (`ErrImageNeverPull`); progress lines fit the terminal | Done |
+| `v0.10.6` | Simpler install: you install the system prerequisites (Docker + compose v2, python3-venv: one apt line in docs/paper-suite.md), macon installs only what needs no sudo (`macon tools install`); `macon setup` and `scripts/install.sh` of v0.10.4 are removed (installing system packages from macon hid sudo prompts behind progress lines) | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
@@ -195,14 +196,8 @@ Install Docker Desktop. Everything else (k3d, kubectl) can come from Homebrew: `
 With the `macon` CLI installed (`pip install macon-testbed`, or `python3 -m macon` in a checkout):
 
 ```bash
-macon setup            # checks the machine, installs what is missing (Docker with apt, k3d, kubectl, buildx); asks first
+macon tools install    # the tested k3d, kubectl and docker buildx, sha256 checked, no sudo
 macon tools status     # which k3d / kubectl / buildx are used, and whether they are the tested versions
-```
-
-A fresh machine, in one line (Python venv package, venv, macon, then `macon setup`):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/marcolo-30/macon-testbed/main/scripts/install.sh | bash
 ```
 
 They go to the venv's `bin/` (else `~/.local/bin`; buildx to `~/.docker/cli-plugins`). By hand instead:

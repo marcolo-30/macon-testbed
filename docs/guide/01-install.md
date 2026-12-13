@@ -254,11 +254,11 @@ terminal, not in PowerShell, except where it says PowerShell.
    **What you should see:** both print versions, and `docker version` has a `Server:` part.
 
 3. k3d and kubectl. With the `macon` CLI installed (`pip install macon-testbed`),
-   one command installs the tested versions (sha256 checked, no sudo), docker buildx
-   (the modern image builder), and Docker itself when it is missing (with sudo):
+   one command installs the tested versions (sha256 checked, no sudo) and docker
+   buildx (the modern image builder):
 
    ```bash
-   macon setup          # also installs Docker if missing (asks first)
+   macon tools install
    ```
 
    Or by hand:

@@ -203,8 +203,6 @@ TYPICAL = (
     (("docker", "build"), "1-5 min the first time, seconds after"),
     (("docker", "compose", "up"), "a few minutes the first time (downloads images)"),
     (("apt-get", "install"), "1-3 min"),
-    (("apt-get", "update"), "under 1 min"),
-    (("sh",), "2-4 min"),                     # Docker's get.docker.com script
 )
 
 

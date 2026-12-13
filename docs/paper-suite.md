@@ -78,22 +78,28 @@ The emulated nodes keep the same CPU and memory quotas on any server, so a
 bigger server does not make your application faster. It makes the results less
 noisy: nothing else competes with the nodes for the host's CPU.
 
-### Software
+### Software (you install it; it needs sudo)
 
-On Ubuntu you can skip this: the install script of section 2 (`macon setup`)
-installs Docker too. The commands below are the manual way.
+On Ubuntu 22.04 / 24.04 or newer:
 
 ```bash
-# Docker Engine + compose plugin (https://docs.docker.com/engine/install/ubuntu/), then:
-sudo usermod -aG docker $USER      # log out and in again, so `docker` works without sudo
-docker run --rm hello-world        # must print "Hello from Docker!"
-
-# Python 3.10 or newer, venv and tmux
-sudo apt-get install -y python3-venv tmux curl
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 docker-buildx python3-venv curl tmux
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER      # then log out and in again, so `docker` works without sudo
 ```
 
-**What you should see:** `docker version` and `python3 --version` (3.10+) print a
-version. k3d, kubectl and docker buildx come in section 2 (`macon setup`).
+(Docker's own packages work too: https://docs.docker.com/engine/install/ubuntu/.)
+
+**What you should see,** after logging in again:
+
+```bash
+docker run --rm hello-world        # prints "Hello from Docker!"
+docker compose version             # Docker Compose version v2...
+python3 --version                  # 3.10 or newer
+```
+
+k3d, kubectl and the tested buildx come in section 2 (`macon tools install`, no sudo).
 
 ### Keep the server awake and quiet
 
@@ -106,41 +112,27 @@ from every arm, and too many dropped seeds stop the suite.
 - Do not run other heavy jobs on the server while the suite runs.
 
 **If it fails:** `permission denied ... docker.sock` means you did not log out and
-in after `usermod`. `k3d: command not found`: `macon setup` installs it (section 2).
+in after `usermod` (or run `newgrp docker`). `docker compose` not found: the
+`docker-compose-v2` package is missing.
 
 ---
 
 ## 2. Install the testbed
 
-One command installs everything. It checks Python (3.10+) and installs its venv
-package if missing (`python3.X-venv`), creates `~/macon-venv`, installs macon from
-TestPyPI, and then runs `macon setup`, which checks the machine and installs what
-is missing: Docker Engine + compose v2 (and adds you to the `docker` group), k3d,
-kubectl and docker buildx (tested versions). It asks for your sudo password only
-when it installs a system package:
-
 ```bash
-curl -fsSL https://raw.githubusercontent.com/marcolo-30/macon-testbed/main/scripts/install.sh | bash
-```
-
-**What you should see:** `[1/3]`, `[2/3]`, `[3/3]`, then `macon doctor` ending with
-`0 FAIL`. If it says **log out and in again**, do it (or run `newgrp docker`): docker
-works without sudo only after that. Run `macon setup` again whenever `macon doctor`
-reports something missing. The same by hand, if you prefer:
-
-```bash
-sudo apt-get install -y python3-venv      # Ubuntu / Debian: venv is a separate package
 python3 -m venv ~/macon-venv
-~/macon-venv/bin/pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-    macon-testbed==0.10.5
-~/macon-venv/bin/macon setup              # shows what it would install, asks, installs
+~/macon-venv/bin/pip install --no-cache-dir --index-url https://test.pypi.org/simple/ \
+    --extra-index-url https://pypi.org/simple/ macon-testbed==0.10.6
+~/macon-venv/bin/macon tools install      # k3d, kubectl, docker buildx: tested versions, no sudo
 ```
+
+**What you should see:** `installed: k3d, kubectl, buildx` (or `already installed`).
 
 Then:
 
 ```bash
 source ~/macon-venv/bin/activate          # do this in every new terminal
-macon --version                           # macon-testbed 0.10.5
+macon --version                           # macon-testbed 0.10.6
 macon init ~/macon-ws                     # your workspace: compose.yaml, .env (new secrets), scenarios/
 cd ~/macon-ws                             # run every macon command from here
 macon doctor
@@ -465,10 +457,10 @@ every number. **Do not include** `.env` (passwords) or `infra/.generated/`
 
 | Symptom | Cause / fix |
 |---|---|
-| `ensurepip is not available` / `apt install python3.X-venv` when creating the venv | `sudo apt install -y python3.X-venv` (X = your Python minor version), or use the install script (section 2), which does it |
+| `ensurepip is not available` / `apt install python3.X-venv` when creating the venv | `sudo apt install -y python3.X-venv` (X = your Python minor version; section 1) |
 | A command failed and shows only its last lines (`macon -v` shows everything) | macon keeps the output of docker, k3d and compose quiet. Run the same command again as `macon -v <command> ...` to see all of it |
-| `docker buildx missing` (doctor) or `DEPRECATED: The legacy builder` | `macon setup` |
-| Something is missing (`macon doctor` FAILs) | `macon setup`: it installs what it can and says what it cannot |
+| `docker buildx missing` (doctor) or `DEPRECATED: The legacy builder` | `macon tools install buildx` |
+| Something is missing (`macon doctor` FAILs) | Each FAIL line says what to install: system packages as in section 1, k3d / kubectl / buildx with `macon tools install` |
 | Is it stuck? | In another terminal: `cd ~/macon-ws && source ~/macon-venv/bin/activate && macon status`. It shows the nodes, the load job (how long it has run, k6's last line), pods that cannot start and the latest run |
 | `ErrImageNeverPull` on a pod (netprobe, your app) | The disk got nearly full and the node deleted an imported image. `macon selftest --clean` imports it again; then free space (`macon doctor` shows it) |
 | A long step seems stuck | Long steps show a bar (load, settling, recovery: `41%  4m19s / 10m31s`) or a counter with the usual duration (`k3d cluster create  1m12s (usually 1-3 min)`). Over the usual time by a lot: Ctrl+C and re-run with `macon -v` to see the commands' output |

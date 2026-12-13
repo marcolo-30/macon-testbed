@@ -129,7 +129,7 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertTrue(any(l.startswith("WARN  k3d: k3d version v5.8.3 (tested: v5.9.0)") for l in lines))
         self.assertIn("PASS  kubectl: Client Version: v1.36.1", lines)
-        self.assertTrue(any("`macon setup` installs v5.9.0" in l for l in lines))
+        self.assertTrue(any("`macon tools install k3d` installs v5.9.0" in l for l in lines))
 
     def test_disk_space(self):
         for free, status in ((50.0, "PASS"), (15.0, "WARN"), (5.5, "FAIL")):

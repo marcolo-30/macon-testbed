@@ -137,7 +137,7 @@ class Doctor:
             self.add(WARN, what, f"`{' '.join(version_cmd)}` exited {code}")
         elif pinned and not tools.is_pinned(self.tools_lock[pinned], out):
             v = self.tools_lock[pinned]["version"]
-            self.add(WARN, f"{what} (tested: {v})", f"`macon setup` installs {v} (no sudo)")
+            self.add(WARN, f"{what} (tested: {v})", f"`macon tools install {pinned}` installs {v} (no sudo)")
         else:
             self.add(PASS, what)
         return True
@@ -145,7 +145,7 @@ class Doctor:
     def docker(self):
         if not self.which("docker"):
             hint = ("enable Docker Desktop's WSL integration for this distro, or install Docker Engine"
-                    if self.is_wsl() else "`macon setup` installs it (asks for sudo)")
+                    if self.is_wsl() else "install Docker Engine + compose v2 (docs/paper-suite.md, section 1)")
             self.add(FAIL, "docker not found", hint)
             return False
         code, out = self.run(["docker", "info", "--format",
@@ -153,10 +153,10 @@ class Doctor:
         if code != 0:
             if "permission denied" in out.lower():
                 self.add(FAIL, "docker: permission denied for this user",
-                         "`macon setup` adds you to the docker group; then log out and in (or `newgrp docker`)")
+                         "sudo usermod -aG docker $USER, then log out and in (or `newgrp docker`)")
             else:
                 self.add(FAIL, "docker daemon not reachable",
-                         "start Docker Desktop" if self.is_wsl() else "`macon setup` starts it (or `sudo systemctl start docker`)")
+                         "start Docker Desktop" if self.is_wsl() else "sudo systemctl start docker")
             return False
         parts = out.split()
         self.add(PASS, f"docker daemon {parts[0] if parts else ''}".strip())
@@ -168,13 +168,13 @@ class Doctor:
         if code == 0:
             self.add(PASS, f"docker compose v2 ({out.splitlines()[0] if out else '?'})")
         else:
-            self.add(FAIL, "docker compose v2 plugin missing", "`macon setup` installs it (asks for sudo)")
+            self.add(FAIL, "docker compose v2 plugin missing", "install Docker Engine + compose v2 (docs/paper-suite.md, section 1)")
         code, out = self.run(["docker", "buildx", "version"])
         if code == 0:
             self.add(PASS, f"docker buildx ({out.split()[1] if len(out.split()) > 1 else '?'})")
         else:
             self.add(WARN, "docker buildx missing: image builds use the deprecated legacy builder",
-                     "`macon setup` installs it (no sudo)")
+                     "`macon tools install buildx` (no sudo)")
         return True
 
     def ports(self, docker_ok):
@@ -255,10 +255,10 @@ class Doctor:
     def check(self):
         self.python()
         docker_ok = self.docker()
-        self.tool("k3d", ["k3d", "version"], "`macon setup` installs it (tested version, no sudo)", pinned="k3d")
-        self.tool("kubectl", ["kubectl", "version", "--client"], "`macon setup` installs it (tested version, no sudo)",
+        self.tool("k3d", ["k3d", "version"], "`macon tools install` (tested version, no sudo)", pinned="k3d")
+        self.tool("kubectl", ["kubectl", "version", "--client"], "`macon tools install` (tested version, no sudo)",
                   pinned="kubectl")
-        self.tool("curl", ["curl", "--version"], "`macon setup` installs it (used by `macon verify`)", WARN)
+        self.tool("curl", ["curl", "--version"], "sudo apt install curl (used by `macon verify`)", WARN)
         self.ports(docker_ok)
         self.memory()
         self.disk()
