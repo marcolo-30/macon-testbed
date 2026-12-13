@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.9.0` (2026-12-13)
+**Current version:** `v0.10.0` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -25,7 +25,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
 | `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Done |
 | `v0.9.0` | Infrastructure in Python (no Terraform needed: `macon/infra/`, `macon/workloads.py`), `infra:` block with backends `k3d` (emulated) and `existing` (bring your own cluster), AWS module for users (`deploy/aws/`, validated offline only), architecture diagram, LICENSE (Apache-2.0) and CITATION.cff | Done |
-| `v0.10.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
+| `v0.10.0` | Packaging: `pip install macon-testbed` (TestPyPI; `macon doctor/init/stack/up/run/report/down`), `macon-agent` library usable on real clusters, multi-arch images on GHCR (`images: {source: registry}`, digests in `macon/images.lock.yaml`) | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
