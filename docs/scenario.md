@@ -25,13 +25,15 @@ topology:
     fog-2: {edges: 1}
   clouds: 1                        # 0 or more cloud nodes (cloud-1, cloud-2, ...)
   ram_budget_mb: 13000             # optional (default 13000)
-  # Optional design values (section "Node and link profiles"); omitted = infra/variables.tf defaults
+  # Optional design values (section "Node and link profiles"); omitted = macon/infra/defaults.py
   tier_profiles:                   # partial per tier: edge | fog | cloud
     cloud: {memory_mb: 3072}       # keys: profile, cpus, memory_mb
-  link_profiles:                   # partial per relation (the link_profiles keys of infra/variables.tf)
+  link_profiles:                   # partial per relation (the LINK_PROFILES keys of macon/infra/defaults.py)
     cloud-edge: {rtt_ms: 80, rate_mbit: 10}   # keys: rtt_ms, jitter_ms, loss_pct, rate_mbit
   nodes:                           # per-node values for any node (fogs may also carry them: fog-1: {edges: 2, cpus: 3})
     edge-2: {cpus: 2, memory_mb: 1536, profile: rpi5}
+infra:                             # optional; default {backend: k3d} (section "Cluster (infra backends)")
+  backend: k3d
 domains:                           # optional; default: one domain per fog (d1 = fog-1 and its edges, ...)
   d1: {fogs: [fog-1]}              # a domain = some fogs plus all their edges
   d2: {fogs: [fog-2]}
@@ -85,8 +87,8 @@ Details fixed by the implementation (`macon/scenario.py`):
 
 ### Node and link profiles
 
-Every value is optional and merged over the defaults in `infra/variables.tf`
-(`tier_profiles`, `link_profiles`); a node's own values win over its tier's.
+Every value is optional and merged over the defaults in `macon/infra/defaults.py`
+(`TIER_PROFILES`, `LINK_PROFILES`, formerly the defaults of `infra/variables.tf`); a node's own values win over its tier's.
 Heterogeneity inside a tier is the point: `scenarios/hetero.yaml` has a bigger
 fog-1, a faster edge-2, a smaller cloud VM, shorter edge-fog links and a slow
 edge-cloud WAN.
@@ -119,6 +121,9 @@ Unknown keys and bad types fail like every other scenario error.
             "profile": "rpi", "cpus": 1, "memory_mb": 1024}, ...,                        # effective per node
            {"name": "fog-1", "tier": "fog", "parent": None, "domain": "d1", ...}, ...,
            {"name": "cloud-1", "tier": "cloud", "parent": None, "domain": None, ...}],
+ "infra": {"backend": "k3d", "cluster_name": "continuum", "docker_network": "macon_default",
+           "kubeconfig": "<repo>/infra/.generated/kubeconfig-continuum.yaml",
+           "collector": "host.k3d.internal:4317", "prometheus_url": "http://localhost:9090"},
  "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
  "clouds": ["cloud-1"],
  "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
@@ -130,38 +135,95 @@ Unknown keys and bad types fail like every other scenario error.
 `nodes` is in worker order: `nodes[i]` is the k3d container `k3d-continuum-agent-i`.
 `spec` is passed through untouched (paths are relative to the repo root).
 
-### Cluster (Terraform inputs)
+### Cluster (infra backends)
 
-The default tier and link profiles are read from `infra/variables.tf`; the
-scenario's effective values (section "Node and link profiles") are what every
-command uses. A uniform hierarchy (every fog with the same number >= 1 of edges)
-with the default design values maps to the counts only (`FOG`, `EDGE_PER_FOG`,
-`CLOUD`, `RAM_BUDGET_MB`), exactly like a hand typed `make cluster-up`
-(`current-7` and `ub-4arms` do: `macon up` leaves the live cluster alone).
-Otherwise the counts get extra inputs:
+The optional `infra:` block says where the plane under test runs. `macon/infra/`
+has one module per backend (`backend(name)` in `macon/infra/__init__.py`), each
+with `plan(scenario) -> [changes]` (no side effects), `up(scenario, yes) ->
+kubeconfig path`, `down(scenario)` and `status(scenario) -> dict`; the
+measurement layer (one OTel agent DaemonSet per logical node, the netprobe
+DaemonSet, their namespace and RBAC) is shared: `macon/infra/incluster.py`.
 
-| Scenario has | Extra input |
+```yaml
+infra: {backend: k3d}            # default: the emulated continuum on k3d
+# optional k3d keys: cluster_name (default continuum), docker_network (macon_default),
+#   collector (host.k3d.internal:4317), prometheus_url (http://localhost:9090)
+infra:                           # a cluster you already have
+  backend: existing
+  kubeconfig: ~/.kube/lab.yaml   # required; relative paths are from the repo root
+  collector: 10.0.0.5:4317       # required: OTLP endpoint the node agents export to
+  prometheus_url: http://10.0.0.5:9090   # optional (default http://localhost:9090)
+  label_nodes: false             # optional (default false): let macon set the continuum/* labels
+  nodes: {edge-1: pi-a, fog-1: nuc-1, cloud-1: vm-1}   # only with label_nodes: true, one entry per node
+  emulate_latency: false         # optional: netem per link from the link profiles (NET_ADMIN DaemonSet)
+```
+
+**existing backend** (`macon/infra/existing.py`; beginner guide:
+[`docs/guide/04-cloud.md`](guide/04-cloud.md)): no cluster is created and no CPU
+limits are set. `up` finds the scenario's nodes by their `continuum/name` label
+(or labels the mapped `nodes`, recording what it added so `down` removes only
+that), stops on a tier or parent mismatch, then applies the measurement layer with
+the given `collector`. The agents reach the management plane at the host part of
+`collector` (XMPP 5222, Prometheus 9090, OTLP 4317), and the OTel attribute
+`continuum.type` is `real` instead of `sim`. Run `macon` on the management machine:
+the XMPP accounts are registered with `docker exec` on ejabberd. Images are still
+loaded with `k3d image import`, so on a real cluster they must come from a registry
+(not automated yet; `deploy/aws/` outputs one).
+
+The resolved scenario always carries `infra` with every default filled, plus
+`kubeconfig` for k3d (`infra/.generated/kubeconfig-<cluster_name>.yaml`).
+Unknown keys, a missing `kubeconfig` / `collector` for `existing`, or a
+`collector` that is not `<host>:<port>` are errors.
+
+**k3d backend** (`macon/infra/k3d.py`, what `infra/main.tf` did): a k3d cluster
+`<cluster_name>` with 1 tainted server (CoreDNS, metrics-server and
+local-path-provisioner pinned to it) and one agent per node in worker order
+(`nodes[i]` = container `k3d-<cluster_name>-agent-i`), labels `continuum/*`,
+CPU / memory limits with `docker update` on the node containers, tc netem per
+link inside each node's network namespace (prio qdisc, one band per peer, delay
+`rtt_ms / 2` per direction, jitter, loss, rate), the `netprobe:dev` image built
+and imported, and the measurement layer. It is incremental: `plan` compares the
+scenario with the live cluster (k3d containers, node labels, `docker inspect`
+limits, `tc` rules, `kubectl diff` of the measurement layer) and with
+`infra/.generated/state-<cluster_name>.json` (last apply: cluster id, netprobe
+build inputs), and `up` does only what differs:
+
+| Change | What `up` does |
 |---|---|
-| tier profiles that differ from the defaults | `TF_VAR_tier_profiles` (JSON, every tier filled) |
-| link profiles that differ from the defaults | `TF_VAR_link_profiles` (JSON, every relation filled) |
-| uneven fogs, or any node with its own values | `TF_VAR_workers` (explicit list, same order and fields as the generated one: `cpus` number, `memory` "<MB>m") |
+| nothing | nothing (`no changes`) |
+| tier / per-node `cpus`, `memory_mb` | `docker update` of those node containers |
+| `profile` (or parent) | relabel those nodes |
+| `link_profiles`, or tc rules lost / peer IPs changed (Docker restart) | re-apply netem on the affected nodes |
+| `k8s/base/*` manifests | re-apply the measurement layer |
+| `tools/netprobe/*` (or no state record, e.g. a cluster created by Terraform) | rebuild + import netprobe, restart its pods |
+| number of nodes, node names or Docker network | **recreate** the cluster (only with `--yes`; apps on it are lost) |
+| containers stopped | `k3d cluster start`, then plan again |
 
-Values equal to the defaults count as no change. `macon tfvars` prints the
-inputs; `macon plan` runs `terraform plan` with them. `macon up` compares the
-live cluster with the scenario (node labels, including `continuum/profile`, and
-the container CPU / memory limits) and only calls `make cluster-up` when they
-differ, and only with `--yes`. Link profiles are not visible there: after
-changing only `link_profiles`, use `macon plan` to see whether netem would
-change, and `macon up --yes` to apply it. Keep
-using the same scenario afterwards: a plain `make cluster-up` would change the
-cluster back to the defaults.
+A cluster created by the old Terraform code (v0.8 and earlier) is adopted as is:
+the only pending change is one netprobe rebuild (no state record yet). Checked on
+the 7-node continuum (2026-12-12): no recreation, then `make verify` 35/0. The
+old `infra/terraform.tfstate` and `infra/.terraform/` can be deleted.
+
+`macon infra up|down|plan|status|netem|topology` drives the cluster alone, from a
+scenario file or from the make counts (`--fog N --edge-per-fog N --cloud N
+[--ram-budget-mb N]`, built with `scenario.from_counts`, same rules as the old
+Terraform variables); `--cluster-name` overrides the k3d cluster name. `make
+cluster-up|cluster-down|cluster-plan|topology|netem-reapply` call it with `FOG`,
+`EDGE_PER_FOG`, `CLOUD`, `RAM_BUDGET_MB`. `macon infra netem` (`make
+netem-reapply`, `DRY_RUN=1` to only report) re-applies the tc rules where they
+are missing or differ and refuses when anything else differs (wrong topology).
+
+`macon up` asks the scenario's backend for its plan and calls `up` only when it
+is not empty, and only with `--yes`; `macon plan` prints that plan. Keep using
+the same scenario afterwards: a plain `make cluster-up` would change the cluster
+back to the counts and the design defaults.
 
 `macon verify <scenario>` runs `make verify` with the scenario's counts plus
 `DESIGN_LINKS_JSON` (design RTT per relation) and `DESIGN_NODES_JSON` (expected
 workers: tier, parent, cpus, memory_mb), so the node counts, parents, container
 limits and the measured link latency are checked against the scenario's own
 values (`--dry-run` prints them). Without those variables `make verify` keeps
-its built-in defaults (the `infra/variables.tf` values).
+its built-in defaults (the `macon/infra/defaults.py` values).
 
 ## 2. Application QoS contract
 
@@ -225,7 +287,8 @@ Each app type declares its components for the agent (`app.conf` format of
 - One agent per domain, plus one monitor-only agent per cloud node when
   `cloud_agent: true`. Agents run **as pods in the cluster** (namespace
   `macon-agents`), each on a fog node of its domain (cloud agents on their cloud).
-- XMPP server: the existing ejabberd (reachable from pods at `host.k3d.internal`).
+- XMPP server: the existing ejabberd, reachable from pods at the host part of
+  `infra.collector` (`host.k3d.internal` on the emulator).
   Accounts `agent_<domain>`, `agent_cloud_<n>` (dashes -> underscores), with a
   random password per render stored only in the Secret `macon-agents-xmpp` and
   registered with `ejabberdctl` (in-band registration is limited to one per source
@@ -290,8 +353,9 @@ format and the contract for non-Python apps: `apps/sdk/README.md`.
 pip install -r macon/requirements.txt          # PyYAML (already there if the agent deps are installed)
 python3 -m macon validate scenarios/uneven.yaml [--live]   # --live: the QoS contract in Prometheus
 python3 -m macon topology scenarios/uneven.yaml
-python3 -m macon tfvars   scenarios/uneven.yaml   # TF_VAR_* (or --format json)
-python3 -m macon plan     scenarios/uneven.yaml   # terraform plan of infra/ (applies nothing)
+python3 -m macon plan     scenarios/uneven.yaml   # what the infra backend would change (applies nothing)
+python3 -m macon infra up|down|plan|status|netem|topology scenarios/uneven.yaml   # the cluster alone
+python3 -m macon infra plan --fog 2 --edge-per-fog 2 --cloud 1 --ram-budget-mb 13000   # from make counts
 python3 -m macon verify   scenarios/uneven.yaml [--dry-run]   # make verify against the scenario's design values
 python3 -m macon up       scenarios/uneven.yaml [--yes] [--dry-run] [--no-build] [--arm reactive]
 python3 -m macon run      scenarios/uneven.yaml [--allow-dirty] [--post-s 60] [--settle-s 30] [--dry-run]

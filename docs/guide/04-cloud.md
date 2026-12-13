@@ -331,7 +331,7 @@ The module in `deploy/aws/` creates, in one `terraform apply`:
 ### B.1 What you need
 
 - An AWS account and the AWS CLI with a profile (`aws configure --profile macon`).
-- Terraform (you already have it from [01-install.md](01-install.md)).
+- Terraform 1.5+ (the local testbed does not need it; install it as in [01-install.md](01-install.md), section "Optional: Terraform").
 - An SSH key (`ssh-keygen -t ed25519`), loaded in your SSH agent (`ssh-add`).
 
 ### B.2 Create it

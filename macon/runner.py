@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 
 import yaml
 
-from macon import health, plugins, topology
+from macon import health, infra, plugins, topology
+from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
 from macon.topology import REPO
 
@@ -36,48 +37,33 @@ def run_id(scenario, arm, seed):
 # --- cluster -----------------------------------------------------------------
 
 def cluster_command(scenario):
-    """(argv, extra env) of the make call that creates / updates the cluster."""
+    """(argv, extra env) of the equivalent `make cluster-up` call (counts; extra env for the
+    legacy Terraform inputs). Informational: the cluster step calls the infra backend."""
     mv, _ = topology.make_vars(scenario)
     return ["make", "cluster-up"] + [f"{k}={v}" for k, v in mv.items()], topology.extra_env(scenario)
 
 
-def _run_make(argv, extra_env, log):
-    env = dict(os.environ)
-    for k in topology.EXTRA_TF_VARS:
-        env.pop(k, None)
-    env.update(extra_env)
-    log("    $ " + " ".join(argv) + (f" (with {', '.join(sorted(extra_env))} from the scenario)" if extra_env else ""))
-    subprocess.run(argv, cwd=REPO, env=env, check=True)
-
-
 def cluster_step(scenario, kube, yes=False, log=print):
-    """Leave the cluster alone if it matches the scenario; otherwise create / update it with --yes."""
+    """Leave the cluster alone if it matches the scenario; otherwise create / update it with --yes.
+
+    The infra backend of the scenario (macon/infra/) decides: its plan() lists
+    the changes (node set, labels, limits, netem, measurement layer), up() applies them.
+    """
     log("--- cluster")
-    net = subprocess.run(["docker", "network", "inspect", "macon_default"], capture_output=True)
-    if net.returncode != 0:
-        raise RuntimeError("Docker network macon_default not found: start the management plane first (make up)")
-    argv, env = cluster_command(scenario)
-    if kube.reachable():
-        diffs = topology.live_diff(scenario, kube.live_nodes())
-        if not diffs:
-            log("    the live cluster matches the scenario: no change")
-            if topology.overrides(scenario)[1]:
-                log("    (link profiles are not visible in the node labels: `macon plan` shows if netem would change)")
-            return False
-        log("    the live cluster differs from the scenario:")
-        for d in diffs:
-            log(f"      {d}")
-        what = "update (or recreate, if the number of workers changes) the cluster; apps on it are redeployed"
-    else:
-        what = "create the cluster (about 8-10 min)"
-    log(f"    would {what} with:")
-    log("    $ " + " ".join(argv) + (f" (plus {', '.join(sorted(env))}, see `macon tfvars`)" if env else ""))
+    be = infra.of(scenario)
+    changes = be.plan(scenario, log=log)
+    if not changes:
+        log("    the live cluster matches the scenario: no change")
+        return False
+    log(f"    the cluster differs from the scenario (backend {scenario.get('infra', {}).get('backend', 'k3d')}):")
+    for c in changes:
+        log(f"      {c}")
     if not yes:
         raise RuntimeError("cluster change needed: re-run with --yes to apply it (or `macon plan` to preview)")
     if kube.dry_run:
         log("    (dry run: not applied)")
         return True
-    _run_make(argv, env, log)
+    be.up(scenario, yes=True, log=log)
     return True
 
 
@@ -178,8 +164,16 @@ def agents_down(kube, docs, log=print):
 
 # --- commands ----------------------------------------------------------------
 
+def _kube(scenario, dry_run, log):
+    """kubectl bound to the scenario's cluster (infra.kubeconfig when it is not the default)."""
+    kc = (scenario.get("infra") or {}).get("kubeconfig")
+    if kc and os.path.abspath(kc) != os.path.abspath(str(kube_mod.DEFAULT_KUBECONFIG)):
+        return Kube(dry_run=dry_run, log=log, kubeconfig=kc)
+    return Kube(dry_run=dry_run, log=log)
+
+
 def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     cluster_step(scenario, kube, yes=yes, log=log)
     apps_up(scenario, kube, build=build, log=log)
     arm = arm or next((a for a in scenario["arms"] if a not in ("none", "cloud")), "none")
@@ -187,7 +181,7 @@ def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
 
 
 def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     if kube.reachable():
         docs = []
         for arm in scenario["arms"]:
@@ -201,9 +195,9 @@ def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
         if not yes:
             raise RuntimeError("--cluster destroys the cluster: add --yes")
         if dry_run:
-            log("    $ make cluster-down (dry run: not run)")
+            log("    destroy the cluster (dry run: not run)")
         else:
-            _run_make(["make", "cluster-down"], {}, log)
+            infra.of(scenario).down(scenario, log=log)
 
 
 def _git():
@@ -359,7 +353,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         failed = [j for j, s in manifest["jobs"].items() if s not in ("complete", "dry-run")]
         manifest["status"] = "load-failed" if failed else "ok"
         if not kube.dry_run:
-            manifest["health"] = host_health(manifest, log)
+            manifest["health"] = host_health(manifest, log, prometheus_url=(scenario.get("infra") or {}).get("prometheus_url"))
     except BaseException as e:
         manifest["status"] = f"aborted: {type(e).__name__}: {e}"
         raise
@@ -373,10 +367,10 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
     return manifest
 
 
-def host_health(manifest, log=print):
+def host_health(manifest, log=print, prometheus_url=None):
     """Did the testbed stall (host sleep, VM freeze) during the load? See macon/health.py."""
     t = manifest["times"]
-    url = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
+    url = os.environ.get("PROMETHEUS_URL") or prometheus_url or "http://localhost:9090"
     try:
         h = health.check(url, int(t["load_start"]["epoch"]), int(t["load_end"]["epoch"]) + 1)
     except Exception as e:                       # Prometheus unreachable: say so, do not fail the run
@@ -389,7 +383,7 @@ def host_health(manifest, log=print):
 
 
 def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     runs = [(arm, seed, os.path.join(results_dir(), run_id(scenario, arm, seed)))
             for arm, seed in run_order(scenario["arms"], scenario["seeds"])]
     taken = [d for _, _, d in runs if os.path.exists(d)]

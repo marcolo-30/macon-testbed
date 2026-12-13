@@ -1,9 +1,8 @@
 # Heterogeneous nodes and links (v0.8): same hierarchy as current-7, but
 #   fog-1 is a bigger gateway (3 cpu, 3 GB) than fog-2, edge-2 is a faster board (rpi5),
 #   the cloud VM has 3 GB, the edge links to their own fog are shorter and edge <-> cloud
-#   is a slow WAN. Values not set here keep the infra/variables.tf defaults.
-# `macon topology scenarios/hetero.yaml` shows the effective values;
-# `macon tfvars` the Terraform inputs (tier_profiles, link_profiles and the workers list).
+#   is a slow WAN. Values not set here keep the defaults of macon/infra/defaults.py.
+# `macon topology scenarios/hetero.yaml` shows the effective values.
 name: hetero
 topology:
   fogs:

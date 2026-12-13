@@ -19,3 +19,16 @@ jobs:
         run: |
           pip install yamllint
           yamllint -d "{extends: relaxed, rules: {line-length: disable}}" .
+      - name: macon unit tests
+        run: |
+          pip install -r macon/requirements.txt
+          python3 -m unittest discover -s macon/tests -t .
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+      - name: AWS module (deploy/aws) fmt + validate, offline
+        working-directory: deploy/aws
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate

@@ -31,7 +31,7 @@ spec:
             - name: CONTINUUM_PROFILE
               value: "${profile}"
             - name: CONTINUUM_TYPE
-              value: "sim"
+              value: "${type}"
           volumeMounts:
             - { name: conf, mountPath: /conf }
       volumes:

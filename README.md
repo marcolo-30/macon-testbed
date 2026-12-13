@@ -3,7 +3,7 @@
 Reproducible testbed for MACON experiments: multi-agent systems (SPADE, MAPE-K) that keep applications at a good QoS by moving their components across an emulated edge-fog-cloud continuum. It is split into two planes:
 
 - **Management plane** (docker compose, configs in `management/`): ejabberd (XMPP), OpenTelemetry Collector, Prometheus, Grafana, Loki and Alloy.
-- **Plane under test**: a local Kubernetes cluster (k3d, created by the `macon` CLI in Python) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and per-link network latency, and runs an OpenTelemetry agent and a latency probe. The applications and the MACON agents (one per domain, as pods) run here.
+- **Plane under test**: a local Kubernetes cluster (k3d, created by the `macon` CLI, `macon/infra/`) with a hierarchy of edge, fog and cloud nodes. Each node has its own CPU/memory limits and per-link network latency, and runs an OpenTelemetry agent and a latency probe. The applications and the MACON agents (one per domain, as pods) run here.
 
 ![MACON testbed architecture: management plane (docker compose) and plane under test (k3d + macon), with metrics, agent messages, deployment and migration flows](docs/img/architecture.svg)
 
@@ -24,10 +24,13 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.6.0` | Multi-agent coordination over XMPP: one agent per hospital site, FIPA Contract Net between peers, MAS Grafana dashboard with readable message logs | Done |
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
 | `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Done |
-| `v0.9.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
+| `v0.9.0` | Infrastructure in Python (no Terraform needed: `macon/infra/`, `macon/workloads.py`), `infra:` block with backends `k3d` (emulated) and `existing` (bring your own cluster), AWS module for users (`deploy/aws/`, validated offline only), architecture diagram | In progress |
+| `v0.10.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
+>
+> **Real machines or a cloud?** [docs/guide/04-cloud.md](docs/guide/04-cloud.md): bring your own Kubernetes cluster (`infra.backend: existing`) or build a continuum on AWS with [deploy/aws/](deploy/aws/README.md) (validated offline only, not run by the maintainers).
 
 **Everyday commands**
 
@@ -48,7 +51,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | Preview the nodes and links of a topology / what `cluster-up` would change | `make topology` / `make cluster-plan` |
 
 Each layer also has its own commands, so one layer can be recreated without touching the others:
-`make up` / `make down` (management plane), `make cluster-up` / `make cluster-down` (plane under test, `infra/`), `make apps-up` / `make apps-down` (the v0.3 QoS app, `workloads/`).
+`make up` / `make down` (management plane), `make cluster-up` / `make cluster-down` (plane under test, `macon/infra/`), `make apps-up` / `make apps-down` (the v0.3 QoS app, `macon/workloads.py`).
 
 **Repository layout**
 
@@ -60,8 +63,11 @@ Each layer also has its own commands, so one layer can be recreated without touc
 | `apps/` | Applications under test: `ubench` (general, [`apps/ubench/README.md`](apps/ubench/README.md)), `qos-app` (v0.3), `onco-pipeline` (v0.5); the QoS contract and SDK for your own app ([`apps/sdk/README.md`](apps/sdk/README.md)) and an example (`apps/examples/hello`) |
 | `loadgen/` | k6 script and load profiles |
 | `ml/` | Breach predictor of the proactive policy ([`ml/README.md`](ml/README.md)) |
-| `infra/` | Terraform of the plane under test (k3d, limits, netem, OTel agents) |
-| `k8s/`, `workloads/` | Kubernetes manifests; Terraform of the v0.3 app |
+| `macon/infra/` | the plane under test in Python: k3d cluster, limits, netem, OTel agents (`k3d.py`, `incluster.py`, `defaults.py`) |
+| `macon/workloads.py` | the v0.3 QoS app layer (`make apps-up` / `apps-down`) |
+| `infra/.generated/`, `workloads/.generated/` | generated files: kubeconfigs, k3d config, state (git-ignored) |
+| `k8s/` | Kubernetes manifests (OTel agents, netprobe, the v0.3 app, agent RBAC) |
+| `deploy/aws/` | optional Terraform module: a MACON continuum on AWS for users ([`deploy/aws/README.md`](deploy/aws/README.md)) |
 | `management/` | Configs of the management plane services (Grafana dashboards as code in `management/grafana/dashboards/`) |
 | `tools/` | Latency probe (`netprobe`) and offline results viewer |
 | `scripts/` | Make helpers, experiment and plotting scripts |
@@ -121,19 +127,20 @@ Nodes are identified by labels, not by container names.
 | `continuum/type` | `continuum_type` | Emulated or real | `sim`, `real` |
 | `continuum/parent` | (not exported) | Fog node an edge node hangs from | `fog-1` |
 
-**Tested with:** Terraform v1.17.2, k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0, SPADE 4.1.4.
+**Tested with:** k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0, SPADE 4.1.4.
 
 **Known limitations**
 
 - The scheduler sees the full host capacity on every node; the real limits are enforced by cgroups.
 - All nodes share the same physical CPU, so heterogeneity is in quota, not in speed.
-- The link values are design assumptions. Node and link profiles default to `infra/variables.tf`; a scenario can override them per tier, per relation and per node (`scenarios/hetero.yaml`).
+- The link values are design assumptions. Node and link profiles default to `macon/infra/defaults.py`; a scenario can override them per tier, per relation and per node (`scenarios/hetero.yaml`).
 - Application QoS is measured at the entry service and does not include the client's network.
 - The latency probe measures TCP connect time: the median is the link latency; lost packets only show up in the tail (p99) and in the failure counter.
 - The netem rules live in the node containers' network namespaces and are lost when Docker or the host restarts: re-apply them with `make netem-reapply`.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
 - A migration recreates the pod (no live migration); an agent manages every app of its domain and moves one component at a time across them (lowest `agents.per_app` priority, then worst QoS, first).
 - One load generator (k6 on the control plane).
+- The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images must come from a registry: `k3d image import` only exists on the emulator.
 
 ## 1. Prerequisites
 
@@ -145,9 +152,9 @@ You need all of the following **before** running any `make` target.
 | Docker Compose v2 | `docker compose ...` (not the old `docker-compose`) | `docker compose version` |
 | k3d 5.x | local Kubernetes in Docker | `k3d version` |
 | kubectl | talk to the cluster | `kubectl version --client` |
-| Terraform 1.5+ | creates the plane under test | `terraform version` |
 | make, git, curl | automation and scripts | `make --version` |
 | Python 3.10+ with PyYAML | the `macon` CLI (`pip install -r macon/requirements.txt`) | `python3 -c 'import yaml'` |
+| Terraform 1.5+ (optional) | only the AWS module in `deploy/aws/`; the local testbed does not use it | `terraform version` |
 | GitHub CLI (optional) | only to publish the repo | `gh --version` |
 
 Resources: about 4 CPU cores and 6 GB of free RAM are recommended. Free host ports: `3000`, `4317`, `4318`, `5222`, `5280`, `9090`, plus the k3d API port.
@@ -188,7 +195,7 @@ make preflight
 ```bash
 cp .env.example .env     # edit: change every "change-me" secret
 make up                  # ejabberd, otel-collector, prometheus, grafana + XMPP accounts
-make cluster-up          # Terraform: k3d cluster (edge/fog/cloud), limits, latency, OTel agents
+make cluster-up          # k3d cluster (edge/fog/cloud), limits, latency, OTel agents (macon infra up)
 make apps-up            # v0.3 QoS app + agent ServiceAccount (needs the cluster)
 make verify             # end-to-end checks (35 for 7 nodes)
 
@@ -357,7 +364,7 @@ In the validation run (seed 1), hospital B moves `analysis` to cloud-1, then hos
 ### Bring your own application (v0.8.0)
 
 - **`type: container`**: declare your app's components in a spec (images pinned by digest, or a local `build`; port, migrable components, the endpoint the load hits). The app exports the QoS contract (`app_qos` and a few metrics, [`apps/sdk/README.md`](apps/sdk/README.md); Python SDK in `apps/sdk/python`). Example: `apps/examples/hello`, `scenarios/byoa-hello.yaml`.
-- **Node and link profiles in the scenario**: `topology.tier_profiles`, `topology.link_profiles` and per-node `cpus` / `memory_mb` / `profile` (`topology.nodes`, or on `fogs.<fog>`), merged over the `infra/variables.tf` defaults (`scenarios/hetero.yaml`). A changed CPU quota needs its own profile name; the agents receive the `{profile: cores}` table. `python3 -m macon verify scenarios/<x>.yaml` checks the cluster against the scenario's limits and design RTTs.
+- **Node and link profiles in the scenario**: `topology.tier_profiles`, `topology.link_profiles` and per-node `cpus` / `memory_mb` / `profile` (`topology.nodes`, or on `fogs.<fog>`), merged over the `macon/infra/defaults.py` defaults (`scenarios/hetero.yaml`). A changed CPU quota needs its own profile name; the agents receive the `{profile: cores}` table. `python3 -m macon verify scenarios/<x>.yaml` checks the cluster against the scenario's limits and design RTTs.
 - **Guide and check**: [`docs/bring-your-own-app.md`](docs/bring-your-own-app.md), templates in `scenarios/templates/`; `python3 -m macon validate scenarios/<x>.yaml --live` checks in Prometheus that the deployed apps export the contract.
 - **Several apps per agent**: the domain agent manages every app of its domain (`agents.per_app.<app>: {priority, params}`), one migration at a time across them; capacity and Contract Net offers are counted across its apps. Single-app runs behave as in v0.7.
 
@@ -387,3 +394,7 @@ The two-apps test found a ping-pong (a component left a node again before its Qo
 ## Security note
 
 The default ejabberd config has no TLS and open in-band registration. It is meant for an isolated test machine, **not** for production or a public network.
+
+## License and citation
+
+Apache License 2.0 ([`LICENSE`](LICENSE)). If you use the testbed, please cite it with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button). The reference of the accompanying paper will be added here once it is published.

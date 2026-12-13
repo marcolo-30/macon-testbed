@@ -35,12 +35,14 @@ def describe(doc):
 
 
 class Kube:
-    def __init__(self, dry_run=False, log=print):
+    def __init__(self, dry_run=False, log=print, kubeconfig=None):
+        """kubeconfig: explicit path (wins over KUBECONFIG and the default)."""
         self.dry_run = dry_run
         self.log = log
+        self.kubeconfig = kubeconfig
 
     def run(self, args, input=None, check=True, capture=True):
-        cmd = ["kubectl", "--kubeconfig", kubeconfig()] + list(args)
+        cmd = ["kubectl", "--kubeconfig", self.kubeconfig or kubeconfig()] + list(args)
         p = subprocess.run(cmd, input=input, text=True, capture_output=capture)
         if check and p.returncode != 0:
             raise RuntimeError(f"kubectl {' '.join(args[:3])} failed: {(p.stderr or '').strip()}")

@@ -30,6 +30,14 @@ the Docker service (Linux), then try again.
 Run `make preflight`. It checks the prerequisites. `make up` also runs it
 first.
 
+### Do I need Terraform?
+
+No. Since v0.9 the `macon` command (Python) creates the emulated cluster and
+deploys the apps; `make cluster-up`, `make apps-up` and the other `make`
+targets call it. Terraform is used only by the optional AWS module in
+`deploy/aws/` ([04-cloud.md](04-cloud.md), Part B). Install it only if you
+want that.
+
 ### Where should I put the repo on Windows?
 
 Inside the Linux file system of WSL, for example `~/macon-testbed`. Not under
@@ -93,13 +101,25 @@ mistake.
 
 `make cluster-up`, `make verify`, `make netem-reapply` and `make topology` must
 get the same topology values (`FOG`, `EDGE_PER_FOG`, `CLOUD`,
-`RAM_BUDGET_MB`) that created the cluster. Otherwise Terraform sees a
-different topology and plans to rebuild it, and `verify` checks the wrong
-number of nodes. The defaults are 1 fog, 1 edge per fog and 1 cloud, not the
+`RAM_BUDGET_MB`) that created the cluster. Otherwise `cluster-up` sees a
+different number of nodes and plans to rebuild the cluster, and `verify`
+checks the wrong number of nodes. The defaults are 1 fog, 1 edge per fog and 1 cloud, not the
 7-node topology. Put your values once in `local.mk` (see the
 [quick start](README.md#10-minute-quick-start)) so every command uses them.
 `make show-config` prints the values `make` will use; `make cluster-plan`
-shows what `cluster-up` would change, without applying anything.
+shows what `cluster-up` would change, without applying anything: either
+`no changes: the cluster matches the scenario`, or one line per change
+starting with `  - ` (a line `  - recreate cluster continuum (...)` means the
+node set differs).
+
+### I had a cluster created by an older version (with Terraform)
+
+Keep it. The first `make cluster-up` with the same `local.mk` values adopts it
+without recreating it: the nodes, limits, labels and netem rules already match,
+so it only rebuilds the `netprobe` image (it has no record of a build for that
+cluster yet). This was checked on the maintainers' 7-node cluster. Run
+`make cluster-plan` first if you want to see it. Afterwards the old
+`infra/terraform.tfstate` is not used any more and can be deleted.
 
 ### `macon up` says "cluster change needed: re-run with --yes"
 
@@ -248,14 +268,15 @@ No. MACON moves components; it does not copy them. A move recreates the pod on
 the target node, so the component pauses while the new pod starts (no live
 migration).
 
-### Can I run the agents on a real Kubernetes cluster?
+### Can I run MACON on real machines, or in a cloud?
 
-Not yet. Today the testbed creates its own emulated cluster. Packaging for real
-clusters (a `pip install` CLI and a `macon-agent` library) is planned for
-v0.9.0; see the version table in the main README. The agent already reads its
-label keys, metric source and actuator from settings, with the testbed's
-values as defaults (`agent/README.md`, Environment), but this is not supported
-yet.
+Yes, see [04-cloud.md](04-cloud.md). Part A uses a Kubernetes cluster you
+already have (for example k3s on Raspberry Pis): the scenario gets an `infra:`
+block with `backend: existing`, and MACON labels the nodes and adds its
+measurement layer, without CPU limits (real hardware). Part B creates a whole
+continuum on AWS with the Terraform module in `deploy/aws/`. Both paths are
+new and have not been run on real machines by the maintainers yet (the AWS
+module was only checked offline), so expect to debug the first run.
 
 ## My own app
 

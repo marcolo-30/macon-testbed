@@ -3,7 +3,7 @@
 ## Who this guide is for
 
 This guide is for you if you want to run MACON experiments but have never used
-Docker, Kubernetes, Terraform or SPADE. You do not need to know them. The guide
+Docker, Kubernetes or SPADE. You do not need to know them. The guide
 explains each step in plain words. When a word is new, look it up in the
 [glossary](glossary.md).
 
@@ -19,7 +19,8 @@ When you finish the guide you will be able to:
 - run a small experiment: an application gets overloaded, and a MACON agent
   moves part of it to another node;
 - read the results, in Grafana and in the `results/` folder;
-- write your own scenario, use your own application and write your own policy.
+- write your own scenario, use your own application and write your own policy;
+- run the same experiments on real machines (your own cluster or AWS).
 
 ## Reading order
 
