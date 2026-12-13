@@ -201,26 +201,26 @@ class OverXmpp(unittest.TestCase):
             def __init__(self, name, offer, peers, knowledge):
                 super().__init__(jid(name), "test-cnp", verify_security=False)
                 self.offer, self.peer_jids, self.knowledge = offer, peers, knowledge
-                self.nodes, self.events = NODES, []
+                self.nodes, self.log_events = NODES, []  # 'events' is SPADE's (4.3+)
                 self.policy = types.SimpleNamespace(can_offer=lambda node: True)
 
-            async def _async_connect(self):
+            async def _async_connect(self, *args, **kwargs):
                 # Same as ClusterAgent (PLAIN without TLS), but to XMPP_HOST: the
                 # host does not resolve macon.local.
                 self.client["feature_mechanisms"].config["unencrypted_plain"] = True
                 connect = self.client.connect
                 self.client.connect = lambda host=None, port=5222, **kw: connect(
                     host=XMPP_HOST, port=port, **kw)
-                await super()._async_connect()
+                await super()._async_connect(*args, **kwargs)
 
             async def setup(self):
                 self.cnp = cnp.ContractNet(
-                    self, lambda kind, **f: self.events.append((time.monotonic(), kind, f)),
+                    self, lambda kind, **f: self.log_events.append((time.monotonic(), kind, f)),
                     peers=self.peer_jids, offer_nodes=self.offer)
                 self.cnp.start()
 
             def kinds(self, kind, **match):
-                return [f for _, k, f in self.events
+                return [f for _, k, f in self.log_events
                         if k == kind and all(f.get(x) == v for x, v in match.items())]
 
         class Call(OneShotBehaviour):

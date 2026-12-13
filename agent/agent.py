@@ -704,7 +704,7 @@ class App(AppLogic):
 
 
 class ClusterAgent(AppLogic, spade.agent.Agent):
-    async def _async_connect(self):
+    async def _async_connect(self, *args, **kwargs):
         # The testbed's ejabberd has no TLS. slixmpp refuses every SASL mechanism
         # without encryption (verify_security=False does not change that), and
         # ejabberd rejects SCRAM without TLS ("Invalid channel binding").
@@ -717,7 +717,8 @@ class ClusterAgent(AppLogic, spade.agent.Agent):
         connect = self.client.connect
         self.client.connect = lambda host=None, port=None, **kw: connect(
             host=xmpp["server"], port=xmpp["port"], **kw)
-        await super()._async_connect()
+        # SPADE >= 4.2 passes timeout=...; forward whatever the base class takes.
+        await super()._async_connect(*args, **kwargs)
 
     # --- the managed apps, seen as one (Contract Net, telemetry, events) ---------
     # One app: its own dicts (as before several apps existed). Several: merged
