@@ -51,7 +51,7 @@ SHIPPED = (
 # Never shipped: caches, local agent confs written per run, the agent's tests,
 # and the development-only dashboard scenarios.
 EXCLUDE = ("__pycache__", "*.pyc", "tests", "policy.conf", "policy-a.conf", "policy-b.conf",
-           "policy-cloud.conf", "dash-check*.yaml", ".venv", "venv")
+           "policy-cloud.conf", "dash-check*.yaml", ".venv", "venv", "*.egg-info")
 
 
 def data_dir():

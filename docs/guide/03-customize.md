@@ -432,7 +432,7 @@ agents:
 | `params` | `{}` | Policy parameters for every arm with agents (section 4) |
 | `arm_params` | none | `{arm: {param: value}}`: parameters of one arm, merged over `params` |
 | `per_app` | none | `{app: {priority, params}}`: per app. `priority`: when several apps of one agent want a move, the lowest number moves first. `params`: merged over the others, for that app |
-| `env` | none | Extra environment variables of every agent pod (see `agent/README.md`, "Environment"; e.g. `COOLDOWN_S`, the pause after a migration, default 20 s) |
+| `env` | none | Extra environment variables of every agent pod (see `agent/README.md`, "Configuration reference"; e.g. `COOLDOWN_S`, the pause after a migration, default 20 s) |
 | `cloud_agent` | `true` | One monitor-only agent per cloud node. It manages no app; it offers its cloud node to the domain agents. Without it, no agent offers the cloud |
 
 A **policy** is the decision logic of an agent: *when* to move a component and

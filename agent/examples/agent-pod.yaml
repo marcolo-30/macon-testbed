@@ -1,0 +1,82 @@
+# One MACON agent on a cluster without the testbed (agent/README.md,
+# "Use the agent on your own cluster"). Before applying:
+#   1. RBAC: k8s/apps/macon-agent-rbac.yaml (ServiceAccount macon-agent in
+#      namespace apps), adapted to your namespace and Deployments.
+#   2. XMPP password, never inline:
+#        kubectl -n apps create secret generic macon-agent-xmpp --from-literal=password="$XMPP_PASSWORD"
+#   3. Edit the image, the URLs, the label keys and the confs below.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: macon-agent-conf
+  namespace: apps
+data:
+  # The managed application: one movable component (agent/README.md, "app.conf").
+  app.conf: |
+    {"name": "web", "namespace": "apps",
+     "components": {"web": {"deployment": "web", "selector": "app=web", "migrable": true,
+                            "tiers": ["edge", "cloud"], "cpu_s": 0.02}}}
+  # Queries for your Prometheus. node_label must hold the logical node name.
+  metrics.conf: |
+    {"node_cpu_cores": {"query": "sum by (node) (rate(node_cpu_seconds_total{mode!=\"idle\"}[1m]))",
+                        "type": "per_node", "node_label": "node"}}
+  # Empty or missing policy: passive (observes, never migrates). Hot-reloaded.
+  policy.conf: |
+    {"policy": "passive", "params": {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: macon-agent
+  namespace: apps
+  labels: { app.kubernetes.io/name: macon-agent }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }          # never two agents logged in with one JID
+  selector:
+    matchLabels: { app.kubernetes.io/name: macon-agent }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: macon-agent }
+    spec:
+      serviceAccountName: macon-agent    # from k8s/apps/macon-agent-rbac.yaml
+      terminationGracePeriodSeconds: 20
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000 }
+      containers:
+        - name: agent
+          image: macon-agent:dev         # your build of agent/ (docker build -t ... agent/)
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: AGENT_CONFIG_DIR, value: /config }
+            - { name: RESULTS_DIR, value: "" }                 # events on stdout (kubectl logs)
+            - { name: RUN_ID, value: my-run }
+            - { name: HOME, value: /tmp }
+            - { name: KUBE_AUTH, value: incluster }
+            - { name: APP_NAMESPACE, value: apps }
+            - { name: PROMETHEUS_URL, value: "http://prometheus.monitoring.svc:9090" }
+            - { name: XMPP_DOMAIN, value: example.org }
+            - { name: XMPP_SERVER, value: xmpp.example.org }
+            - { name: XMPP_PORT, value: "5222" }
+            - { name: AGENT_USER, value: macon_agent }
+            - name: AGENT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: macon-agent-xmpp, key: password }
+            # Node label keys (defaults continuum/*): reuse labels you already have.
+            - { name: NODE_NAME_LABEL, value: kubernetes.io/hostname }
+            - { name: NODE_TIER_LABEL, value: example.org/tier }
+            - { name: NODE_PROFILE_LABEL, value: example.org/profile }
+            # Optional: the agent's own metrics over OTLP.
+            # - { name: OTLP_ENDPOINT, value: "http://otel-collector.monitoring.svc:4317" }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: conf, mountPath: /config, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, configMap: { name: macon-agent-conf } }
+        - { name: tmp, emptyDir: {} }

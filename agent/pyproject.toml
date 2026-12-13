@@ -1,0 +1,56 @@
+# macon-agent: the MACON agent as an installable distribution (v0.10).
+# Build: python -m build agent/   Install: pip install ./agent  (ML extra: ./agent[ml])
+# The image installs it with --no-deps after the exact pins of requirements*.txt.
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "macon-agent"
+dynamic = ["version"]
+description = "MACON migration agent: MAPE-K loop, hot-swappable policies and Contract Net over XMPP for Kubernetes"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+  { name = "Marco Loaiza" },
+  { name = "Vincenzo Barbuto" },
+  { name = "Claudio Savaglio" },
+  { name = "Raffaele Gravina" },
+]
+keywords = ["edge-cloud continuum", "multi-agent systems", "MAPE-K", "SPADE", "Kubernetes"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: System :: Distributed Computing",
+]
+# Direct dependencies, pinned as in requirements.txt (the full freeze used by the image).
+dependencies = [
+  "spade==4.1.4",
+  "greenlet==3.5.6",
+  "kubernetes==37.0.3",
+  "httpx==0.29.0",
+  "opentelemetry-sdk==1.45.2",
+  "opentelemetry-exporter-otlp-proto-grpc==1.45.2",
+]
+
+[project.optional-dependencies]
+# Only for a proactive model saved as .pkl (scikit-learn); a .json model needs nothing.
+# Same versions as ml/requirements.txt: a pickle loads reliably only with the versions that wrote it.
+ml = ["scikit-learn==1.9.1", "joblib==1.6.0", "numpy==2.5.5", "scipy==1.18.1"]
+
+[project.scripts]
+macon-agent = "macon_agent.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/marcolo-30/macon-testbed"
+
+[tool.setuptools]
+# This directory is the package: the flat modules stay where the image, the tests
+# and ml/ expect them. Policies are loaded by path (namespace subpackages, no __init__).
+package-dir = { "macon_agent" = "." }
+packages = ["macon_agent", "macon_agent.policies", "macon_agent.policies.legacy"]
+
+[tool.setuptools.dynamic]
+version = { attr = "macon_agent.__version__" }

@@ -7,3 +7,10 @@ venv/
 .env
 *.log
 infra/.generated/
+# Not installed in the image (tests and examples are run/read from the repo)
+tests/
+examples/
+build/
+dist/
+*.egg-info/
+policy*.conf
