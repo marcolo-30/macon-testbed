@@ -132,6 +132,21 @@ class Render(unittest.TestCase):
         self.assertEqual(cloud["PEERS"], "agent_d1@macon.local,agent_d2@macon.local")
         self.assertEqual(cloud["APP_NAMESPACE"], "macon-agents")
 
+    def test_isolated_arm_has_no_contract_net(self):
+        sc = {**SCENARIO, "agents": {**SCENARIO["agents"],
+                                     "arm_params": {"reactive": {"dwell": 1}, "reactive-isolated": {"x": 2}}}}
+        docs = render(sc, arm="reactive-isolated")
+        deps = by_kind(docs, "Deployment")
+        self.assertEqual(sorted(n for _, n in deps), ["agent-cloud-1", "agent-d1", "agent-d2"])
+        for _, name in deps:
+            env = env_of(deps[("macon-agents", name)])
+            self.assertEqual((env["PEERS"], env["OFFER_NODES"]), ("", ""))
+        cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-d1-conf")
+        self.assertEqual(json.loads(cm["data"]["policy.conf"]),
+                         {"policy": "qos_cnp", "params": {"qos_min": 0.7, "dwell": 1, "x": 2}})
+        self.assertEqual(agents.base_arm("proactive-isolated"), "proactive")
+        self.assertEqual(agents.base_arm("reactive"), "reactive")
+
     def test_passwords_only_in_the_secret(self):
         docs = render()
         secret = by_kind(docs, "Secret")[("macon-agents", "macon-agents-xmpp")]

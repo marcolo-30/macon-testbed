@@ -169,6 +169,14 @@ class Validation(unittest.TestCase):
         s = sc(agents={"policy": "reactive", "arm_params": {"proactive": {"model": "m.pkl"}}})
         self.assertEqual(s["agents"]["arm_params"], {"proactive": {"model": "m.pkl"}})
 
+    def test_isolated_arms(self):
+        self.assertEqual(sc(arms=["none", "reactive", "reactive-isolated", "proactive-isolated"])["arms"],
+                         ["none", "reactive", "reactive-isolated", "proactive-isolated"])
+        with self.assertRaisesRegex(ScenarioError, "runs no agents"):
+            sc(arms=["none-isolated"])
+        with self.assertRaisesRegex(ScenarioError, "unknown arm 'nope-isolated'"):
+            sc(arms=["nope-isolated"])
+
     def test_policy_must_exist(self):
         with self.assertRaisesRegex(ScenarioError, "agent/policies/nope.py not found"):
             sc(agents={"policy": "nope"})

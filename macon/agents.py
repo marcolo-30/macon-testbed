@@ -66,7 +66,20 @@ EVENT_PREFIX = "MACON_EVENT "
 # Arms: none (no agents), cloud (no agents, migrable components on the first cloud node),
 # reactive (agents.policy), or the name of any policy in agent/policies/ (e.g. proactive,
 # passive). Per-arm params: agents.arm_params.<arm>, merged over agents.params.
+# "<arm>-isolated" (e.g. reactive-isolated): the same policy with no Contract Net
+# (no PEERS, no OFFER_NODES), so each agent only uses its own domain's nodes; the
+# ablation of the cooperation between agents.
 NO_AGENT_ARMS = ("none", "cloud")
+ISOLATED = "-isolated"
+
+
+def base_arm(arm):
+    """The arm without the -isolated suffix."""
+    return arm[:-len(ISOLATED)] if isinstance(arm, str) and arm.endswith(ISOLATED) else arm
+
+
+def isolated(arm):
+    return base_arm(arm) != arm
 
 # Generic metrics every agent needs (Contract Net and the qos_* policies):
 # node CPU in cores and the median link RTT. An app's metrics_conf may override them.
@@ -232,8 +245,9 @@ def agent_confs(agent, scenario, policy, params=None):
 def _policy_of(scenario, arm):
     """Policy file the agents of `arm` run: agents.policy for the arm "reactive" (older
     scenarios), else the policy named like the arm."""
-    if arm in NO_AGENT_ARMS:
+    if base_arm(arm) in NO_AGENT_ARMS:
         raise ValueError(f"arm {arm!r} runs no agents")
+    arm = base_arm(arm)
     if arm == "reactive":
         return scenario.get("agents", {}).get("policy") or "reactive"
     if paths.find(f"agent/policies/{arm}.py").is_file():
@@ -243,7 +257,9 @@ def _policy_of(scenario, arm):
 
 def params_of(scenario, arm):
     agents = scenario.get("agents", {})
-    return {**(agents.get("params") or {}), **((agents.get("arm_params") or {}).get(arm) or {})}
+    per_arm = agents.get("arm_params") or {}
+    return {**(agents.get("params") or {}), **(per_arm.get(base_arm(arm)) or {}),
+            **((per_arm.get(arm) or {}) if isolated(arm) else {})}
 
 
 # --- render -------------------------------------------------------------------
@@ -367,8 +383,9 @@ def render(scenario, arm, run_id, image=None, passwords=None, register=True,
             "METRICS_CONF": "metrics.conf", "POLICY_CONF": "policy.conf",
             "APP_NAMESPACE": app_ns, "AGENT_NODE": a["node"],
             **({"APPS_CONF": "apps.conf"} if "apps.conf" in confs else {}),
-            "PEERS": ",".join(j for n, j in jids.items() if n != a["name"]),
-            "OFFER_NODES": ",".join(a["offer"]),
+            # -isolated arms: no Contract Net (cnp.ContractNet.from_env -> None)
+            "PEERS": "" if isolated(arm) else ",".join(j for n, j in jids.items() if n != a["name"]),
+            "OFFER_NODES": "" if isolated(arm) else ",".join(a["offer"]),
             "HOME": "/tmp",
             **capacity_env(scenario),
             **extra_env,

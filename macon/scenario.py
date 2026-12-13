@@ -424,8 +424,12 @@ def resolve(raw, path, workspace=None):
     if not isinstance(arms, list) or not arms:
         _fail("arms: expected a non-empty list (none, cloud, reactive, or a policy name)")
     for a in arms:
-        if a not in ARMS and not (isinstance(a, str) and paths.find(f"agent/policies/{a}.py").is_file()):
-            _fail(f"arms: unknown arm '{a}' (none, cloud, reactive, or a file in agent/policies/)")
+        b = a[:-len("-isolated")] if isinstance(a, str) and a.endswith("-isolated") else a
+        if b != a and b in ("none", "cloud"):
+            _fail(f"arms: '{a}': arm {b} runs no agents, so it cannot be -isolated")
+        if b not in ARMS and not (isinstance(b, str) and paths.find(f"agent/policies/{b}.py").is_file()):
+            _fail(f"arms: unknown arm '{a}' (none, cloud, reactive, or a file in agent/policies/, "
+                  "optionally with the suffix -isolated)")
         if a == "cloud" and not clouds:
             _fail("arms: 'cloud' needs a cloud node (topology.clouds >= 1)")
     if len(set(arms)) != len(arms):

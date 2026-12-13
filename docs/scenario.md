@@ -57,7 +57,8 @@ agents:
     app1: {priority: 1, params: {qos_min: 0.9}}   # apps of one agent want a move) and params over `params`
   cloud_agent: true                # one monitor-only agent per cloud node (offers it)
 arms: [none, reactive]             # none = no agents; cloud = migrable components on cloud-1, no agents;
-                                   # reactive = agents.policy; any other name = that policy (e.g. proactive)
+                                   # reactive = agents.policy; any other name = that policy (e.g. proactive);
+                                   # <arm>-isolated = that arm without Contract Net (agents use only their domain)
 seeds: [1]
 ```
 
@@ -430,6 +431,8 @@ SCENARIO=scenarios/<name>.yaml [ARGS=...]`. Bundled scenarios:
 | `byoa-hello` | bring your own app: `type: container` with the SDK example `apps/examples/hello`, arms `none` and `reactive` |
 | `ub-data` | runs without agents, seeds 1-10: training data of the proactive model |
 | `ub-4arms` | the v0.7 comparison: `none`, `cloud`, `reactive`, `proactive` x seeds 11-20 (`docs/results/ub-4arms/`) |
+| `cnp-ablation` | Contract Net ablation: `two-apps` (two apps competing for fog-1) with `none`, `reactive`, `reactive-isolated` x seeds 1-10 |
+| `hetero-n10` | `hetero` with `none`, `reactive` x seeds 1-10 |
 | `dash-check*` | short checks of a policy or a dashboard (one seed) |
 
 Arms: `none` (no agents), `cloud` (every migrable component patched to the first
