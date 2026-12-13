@@ -1,0 +1,54 @@
+# pip install macon-testbed: the `macon` CLI (import package macon).
+# Releases: docs/packaging.md. The resources the CLI reads (k8s/, loadgen/, apps/,
+# agent/, ml/models, scripts/verify.sh, ...) and the workspace templates of
+# `macon init` are copied into the wheel as macon/_data/ by setup.py
+# (list: SHIPPED in macon/paths.py); the repo layout does not change.
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "macon-testbed"
+dynamic = ["version"]
+description = "Reproducible edge-fog-cloud continuum (k3d) for MACON multi-agent migration experiments"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Marco Loaiza" },
+    { name = "Vincenzo Barbuto" },
+    { name = "Claudio Savaglio" },
+    { name = "Raffaele Gravina" },
+]
+keywords = ["edge-cloud continuum", "multi-agent systems", "MAPE-K", "SPADE", "Kubernetes", "k3d", "testbed"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Distributed Computing",
+]
+# Compatible range for an installable CLI; the checkout keeps the exact pin in
+# macon/requirements.txt (PyYAML==6.0.4).
+dependencies = ["PyYAML>=6.0.4,<7"]
+
+[project.urls]
+Homepage = "https://github.com/marcolo-30/macon-testbed"
+Documentation = "https://github.com/marcolo-30/macon-testbed/tree/main/docs/guide"
+Source = "https://github.com/marcolo-30/macon-testbed"
+Issues = "https://github.com/marcolo-30/macon-testbed/issues"
+
+[project.scripts]
+macon = "macon.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "macon.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["macon", "macon.*"]
+exclude = ["macon.tests", "macon.tests.*"]
+
+[tool.setuptools.package-data]
+macon = ["requirements.txt", "images.lock.yaml"]

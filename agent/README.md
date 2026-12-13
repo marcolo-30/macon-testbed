@@ -40,7 +40,9 @@ old pod is gone too; it keeps draining its queue meanwhile).
 | `narrate.py` | One plain-language sentence per event (Grafana MAS and run dashboards). |
 | `policies/<name>.py` | One policy per file, class `CustomPolicy(Policy)`; older ones in `policies/legacy/`. |
 | `app-*.conf`, `metrics*.conf`, `policy.conf.example` | Confs of the compose setups (v0.4-v0.6, see the end); scenarios generate their own. |
-| `requirements.txt`, `requirements-ml.txt`, `Dockerfile` | Exact pins; base image pinned by digest; image `macon-agent`. |
+| `pyproject.toml`, `__init__.py`, `__main__.py` | The installable distribution `macon-agent` (import package `macon_agent`, console script `macon-agent`); see "Use the agent on your own cluster". |
+| `requirements.txt`, `requirements-ml.txt`, `Dockerfile` | Exact pins; base image pinned by digest; image `macon-agent` (installs the package). |
+| `examples/agent-pod.yaml` | Example ConfigMap + Deployment for a cluster without the testbed. |
 | `tests/` | Unit tests (policies, prediction, cost, settings, Contract Net, several apps). |
 
 ### app.conf
@@ -229,7 +231,7 @@ section 3) as Kubernetes objects in the namespace `macon-agents`:
 
 | Object | Per | Content |
 |---|---|---|
-| Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`) |
+| Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`), or with `images.source: registry` `ghcr.io/marcolo-30/macon-agent@<digest>` (`macon/images.py`) |
 | Deployment `agent-<cloud>` | cloud (`cloud_agent: true`) | monitor-only (no components, passive), on its cloud node |
 | ConfigMap `agent-<x>-conf` | agent | `app.conf`, `metrics.conf` (from the app plug-in plus node CPU / link RTT), `policy.conf` and the policy's model if any, mounted at `/config` (hot reload still works); a domain with several apps: `apps.conf` plus `app-<app>.conf` / `metrics-<app>.conf` per app (`APPS_CONF=apps.conf`) |
 | ServiceAccount `agent-<x>` | agent | in-cluster auth (no kubeconfig) |
@@ -246,7 +248,7 @@ read-only root filesystem; requests 50m CPU / 128 Mi, limit 512 Mi.
 
 ```bash
 python3 -m macon.agents render  scenario.json reactive run1   # Secret values redacted
-python3 -m macon.agents build   [image]                        # docker build + k3d image import
+python3 -m macon.agents build   [image]                        # docker build + k3d image import (local source)
 python3 -m macon.agents deploy  scenario.json reactive run1    # register XMPP, apply, wait
 python3 -m macon.agents collect scenario.json run1 results/run1  # agent-<x>/events.jsonl + agent.log
 python3 -m macon.agents delete  scenario.json                  # objects + XMPP accounts
@@ -256,7 +258,12 @@ python3 -m macon.agents delete  scenario.json                  # objects + XMPP 
 the apps of its domain; `agents.per_app.<app>` in the scenario sets an app's
 `priority` and `params` (`docs/scenario.md`, section 3).
 
-## Environment
+## Configuration reference
+
+All settings are environment variables. "Checkout" means the agent runs from
+the testbed repo (`python agent/agent.py`, or `pip install -e agent/`);
+"installed" means the `macon-agent` package (wheel or image). Only the path
+defaults differ between them.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -268,21 +275,89 @@ the apps of its domain; `agents.per_app.<app>` in the scenario sets an app's
 | `PROMETHEUS_URL`, `METRIC_TIMEOUT_S` | `http://localhost:9090`, `5` | Prometheus source |
 | `ACTUATOR` | `nodeselector` | How a component moves (`backends.py`), or `package.module:Class` implementing `Actuator.move` |
 | `NODE_NAME_LABEL`, `NODE_TIER_LABEL`, `NODE_PARENT_LABEL`, `NODE_PROFILE_LABEL`, `NODE_TYPE_LABEL` | `continuum/name`, `.../tier`, `.../parent`, `.../profile`, `.../type` | Node label keys of the inventory (nodes without the name label are ignored) |
-| `KUBE_AUTH` | `auto` | `auto`: `KUBECONFIG` if set, else the pod's ServiceAccount (in-cluster), else the default kubeconfig; or force `kubeconfig` / `incluster` |
+| `KUBE_AUTH` | `auto` | `auto`: `KUBECONFIG` if set, else the pod's ServiceAccount (in-cluster), else the default kubeconfig (checkout: `infra/.generated/kubeconfig-continuum.yaml`; installed: `~/.kube/config`); or force `kubeconfig` / `incluster` |
 | `KUBECONFIG`, `KUBE_SERVER`, `KUBE_CONTEXT` | unset | Kubeconfig (reloaded when it changes) and overrides |
 | `OTLP_ENDPOINT`, `METRICS_EXPORT_S`, `OTEL_SERVICE_NAME` | unset (no export), `5`, `macon-agent` | The agent's own metrics |
-| `AGENT_CONFIG_DIR` | script dir | Where `policy.conf`, `metrics.conf`, `app.conf` live (`/config` in pods) |
+| `AGENT_CONFIG_DIR` | checkout: `agent/`; installed: the working directory (`/app` in the image) | Where `policy.conf`, `metrics.conf`, `app.conf` live (`/config` in pods) |
 | `POLICY_CONF`, `METRICS_CONF`, `APP_CONF` | `policy.conf`, `metrics.conf`, `app.conf` | File names inside `AGENT_CONFIG_DIR` |
 | `APPS_CONF` | `apps.conf` | Index of several apps inside `AGENT_CONFIG_DIR`; used when it exists (then `APP_CONF` / `METRICS_CONF` are not) |
-| `POLICIES_DIR` | `AGENT_CONFIG_DIR/policies` if it exists, else the image's `policies/` | Policy files |
+| `POLICIES_DIR` | `AGENT_CONFIG_DIR/policies` if it exists, else the bundled `policies/` (`macon_agent.POLICIES_DIR`) | Policy files |
 | `APP_NAMESPACE`, `APP_DEPLOYMENT`, `APP_LABEL_SELECTOR` | `apps`, `qos-app`, `app=qos-app` | The managed app when there is no app conf (and its namespace) |
 | `AGENT_NODE` | unset | Node an agent without app answers for (cloud agent) |
 | `MONITOR_PERIOD_S`, `COOLDOWN_S`, `ROLLOUT_TIMEOUT_S` | `5`, `20`, `180` | MAPE period, pause after a migration, migration timeout |
-| `RESULTS_DIR`, `RUN_ID` | `../results`, `agent-<UTC time>` | Event log location (empty `RESULTS_DIR`: stdout only) |
+| `RESULTS_DIR`, `RUN_ID` | checkout: `../results`; installed: `./results`; image: `/results`; and `agent-<UTC time>` | Event log location (empty `RESULTS_DIR`: stdout only) |
 | `PEERS`, `OFFER_NODES`, `CNP_*` | unset | Contract Net (below) |
 
 On a cluster other than the testbed, set the label keys, `PROMETHEUS_URL` (or
-`METRIC_SOURCE`) and the XMPP server; the rest keeps working.
+`METRIC_SOURCE`) and the XMPP server; the rest keeps working. The Contract Net
+variables (`PEERS`, `OFFER_NODES`, `CNP_*`) are listed in "Multi-agent
+coordination" below.
+
+## Use the agent on your own cluster
+
+The agent does not need the testbed: it needs a Kubernetes cluster, a
+Prometheus with the metrics your policy reads, and an XMPP server (ejabberd,
+Prosody, ...): the agent always logs in, and several agents negotiate nodes
+over it (Contract Net). Nothing is published to PyPI or a registry yet: build
+from this directory.
+
+**Install** (Python 3.11+, tested with 3.12; the pinned spade 4.1.4 does not
+install on Python 3.14.1 or later):
+
+```bash
+pip install ./agent              # or: python -m build agent/ && pip install agent/dist/*.whl
+pip install './agent[ml]'        # only for a proactive model saved as .pkl (scikit-learn)
+macon-agent --help               # also: python -m macon_agent
+```
+
+Or build the image: `docker build -t macon-agent:<tag> agent/` (entrypoint
+`macon-agent`, UID 1000).
+
+**Nodes**: give each node the agent may use a logical name label (default
+`continuum/name`; set `NODE_NAME_LABEL` to reuse one you have, e.g.
+`kubernetes.io/hostname`), plus tier and profile labels if your policy reads
+them (`NODE_TIER_LABEL`, `NODE_PROFILE_LABEL`). Nodes without the name label are
+ignored. The default actuator pins a Deployment by patching its `nodeSelector`
+to `<NODE_NAME_LABEL>: <target>`; `ACTUATOR=package.module:Class` replaces it
+(`backends.Actuator`), as `METRIC_SOURCE` does for Prometheus.
+
+**RBAC**: get/list nodes (cluster-wide); get/list/watch pods and Deployments in
+the app's namespace; patch only the Deployments that may move. A ready example
+is `k8s/apps/macon-agent-rbac.yaml` (ServiceAccount `macon-agent` in `apps`;
+change the namespace and `resourceNames` to yours). In a pod the agent uses the
+ServiceAccount token (in-cluster); outside, `KUBECONFIG`.
+
+**Configuration** (a ConfigMap mounted at `AGENT_CONFIG_DIR`):
+- `app.conf`: the components and which may move (section "app.conf").
+- `metrics.conf`: queries for your Prometheus (section "metrics.conf"). The
+  included policies define `get_required_metrics()` with the testbed apps'
+  series (`app_qos`, `app_arrivals_total`, `k8s_pod_cpu_utilization_ratio`);
+  on other metrics write a policy with your queries, or one without
+  `get_required_metrics()` (then metrics.conf is used). The agent also reads
+  `node_cpu_cores` (cores used per logical node) and `link_rtt_ms` (per node
+  pair) when present; their `node_label` must hold the logical node name.
+- `policy.conf`: `{"policy": "reactive", "params": {...}}`. Your own policy is a
+  file `<name>.py` in `POLICIES_DIR` (section "Writing a policy"). `import
+  policy_lib` works because importing `macon_agent` puts the package directory
+  first on `sys.path`; in the agent process `agent`, `cnp`, `backends`, ... are
+  therefore flat module names. `proactive` needs `params.model` (.pkl or .json
+  from `ml/train_tree.py`): models are not in the package (the testbed's are in
+  `ml/models/`); give an absolute path, e.g. a key of the same ConfigMap
+  (`/config/tree.json`).
+
+**Run as a pod**: `examples/agent-pod.yaml` (ConfigMap + Deployment; the XMPP
+password comes from a Secret you create, never inline):
+
+```bash
+kubectl apply -f k8s/apps/macon-agent-rbac.yaml     # adapted to your namespace and Deployments
+kubectl -n apps create secret generic macon-agent-xmpp --from-literal=password="$XMPP_PASSWORD"
+kubectl apply -f agent/examples/agent-pod.yaml       # after editing image, URLs and labels
+kubectl -n apps logs deploy/macon-agent | grep MACON_EVENT
+```
+
+The agent registers its XMPP account if the server allows in-band
+registration; otherwise create it first (ejabberd: `ejabberdctl register
+<user> <domain> <password>`).
 
 ## Multi-agent coordination: Contract Net
 
@@ -489,6 +564,7 @@ negotiation time = `negotiation_s` of `cnp_award`/`cnp_no_award`.
 
 ### Tests
 
+`tests/test_agentconf.py`: the settings and their defaults (checkout vs installed).
 `tests/test_cnp.py` (no Kubernetes): pure logic, the legacy `qos_cnp` where, and
 three SPADE agents over the testbed's ejabberd (best proposal accepted, others
 rejected, INFORM/RELEASE, two concurrent 2.7-core CFPs for the 4-core cloud,

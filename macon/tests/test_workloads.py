@@ -66,9 +66,9 @@ class WorkloadsTest(unittest.TestCase):
 
     def test_paths_match_workloads_main_tf(self):
         self.assertEqual(workloads.AGENT_KUBECONFIG,
-                         workloads.REPO / "workloads" / ".generated" / "kubeconfig-macon-agent.yaml")
+                         workloads.paths.workspace() / "workloads" / ".generated" / "kubeconfig-macon-agent.yaml")
         self.assertEqual(workloads.admin_kubeconfig("c2"),
-                         workloads.REPO / "infra" / ".generated" / "kubeconfig-c2.yaml")
+                         workloads.paths.workspace() / "infra" / ".generated" / "kubeconfig-c2.yaml")
         for p in (APP_MANIFEST, RBAC_MANIFEST, AGENT_SCRIPT, APP_DIR / "Dockerfile"):
             self.assertTrue(p.exists(), p)
 

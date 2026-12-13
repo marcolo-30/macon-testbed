@@ -9,7 +9,8 @@ languages). Spec format:
     components:
       front:
         image: registry/front@sha256:...   # pinned by digest (recommended), or
-        build: apps/examples/hello         # a local build (docker build + k3d image import);
+        build: apps/examples/hello         # a local build (docker build + k3d image import; with
+                                           #   images.source registry: `macon images push`);
                                            #   or {context: apps, dockerfile: apps/x/Dockerfile}
         port: 8080                         # default 8080; Service <name>:<port>
         entry: true                        # exactly one entry (optional with one component)
@@ -42,6 +43,7 @@ from pathlib import Path
 
 import yaml
 
+from macon import images, paths
 from macon.apps import common
 from macon.apps.common import RenderError
 
@@ -71,15 +73,16 @@ def _warn(msg):
 
 
 # --- spec ---------------------------------------------------------------------------------
-def load_spec(spec, repo=common.REPO):
-    """The app's validated spec: `spec` is a path (relative to the repo) or a mapping."""
+def load_spec(spec, repo=None):
+    """The app's validated spec: `spec` is a path (relative to the workspace, else a shipped
+    example: macon.paths.find) or a mapping."""
     if spec is None:
         raise RenderError("container app needs `spec`: a file such as apps/examples/hello.yaml "
                           "or an inline mapping with `components`")
     if isinstance(spec, dict):
         return validate_spec(spec, "inline spec")
     path = Path(spec)
-    path = path if path.is_absolute() else Path(repo) / path
+    path = path if path.is_absolute() else (Path(repo) / path if repo is not None else paths.find(path))
     try:
         with open(path, encoding="utf-8") as f:
             raw = yaml.safe_load(f)
@@ -257,13 +260,13 @@ def build(tag=None, cluster=common.CLUSTER):
     """Nothing to build without an app: `macon up` calls build_app(app, scenario)."""
 
 
-def build_app(app, scenario, cluster=common.CLUSTER):
-    """docker build + k3d image import of every component with `build` (each image once)."""
-    done = set()
-    for c in load_spec(app["spec"])["components"].values():
-        if "build" in c and c["image"] not in done:
-            done.add(c["image"])
-            common.build_image(c["build"]["context"], c["image"], cluster, c["build"].get("dockerfile"))
+def build_app(app, scenario, cluster=None):
+    """Every component with `build` (each image once): docker build + k3d image import
+    with images.source local; nothing with registry (`macon images push` did it)."""
+    comps = load_spec(app["spec"])["components"].values()
+    return images.build_app_images(app, dict(scenario, infra=dict(scenario.get("infra") or {},
+                                                                   cluster_name=cluster))
+                                   if cluster else scenario, comps, runner=lambda cmd: common.run(cmd))
 
 
 def contract_env(app, name, c, entry):
@@ -285,8 +288,8 @@ def render(app, scenario):
     out = [common.namespace(app)]
     for name, c in spec["components"].items():
         port = c["port"]
-        container = {"name": name, "image": c["image"],
-                     "imagePullPolicy": "Never" if "build" in c else "IfNotPresent",
+        image, pull = images.component_image(app, scenario, c)
+        container = {"name": name, "image": image, "imagePullPolicy": pull,
                      "ports": [{"containerPort": port}],
                      # contract first, so the app's env may use $(K8S_NODE_IP), $(MACON_COMPONENT), ...
                      "env": contract_env(app, name, c, spec["entry"]) + common.env_list(c["env"])}

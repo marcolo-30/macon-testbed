@@ -1,0 +1,76 @@
+# Release: on a tag v*, build the sdist + wheel of macon-testbed and publish them
+# to TestPyPI with trusted publishing (no API token). docs/packaging.md.
+# One-time setup on test.pypi.org (Your projects -> Publishing -> Add a pending publisher):
+#   PyPI project name: macon-testbed   Owner: marcolo-30   Repository: macon-testbed
+#   Workflow name: release.yml         Environment name: testpypi
+# and a GitHub environment "testpypi" in the repo settings.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: tag matches macon.__version__
+        run: |
+          v=$(python3 -c 'import macon; print(macon.__version__)')
+          [ -n "$v" ] || { echo "empty version"; exit 1; }
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != v$v (macon/__init__.py)"; exit 1; }
+      - name: build sdist + wheel
+        run: |
+          python3 -m pip install build
+          python3 -m build
+      - name: smoke test of the wheel (fresh venv, empty directory)
+        run: |
+          python3 -m venv /tmp/v
+          /tmp/v/bin/pip install dist/*.whl
+          cd "$(mktemp -d)"
+          /tmp/v/bin/macon --version
+          /tmp/v/bin/macon init ws
+          cd ws
+          /tmp/v/bin/macon validate scenarios/example.yaml
+          /tmp/v/bin/macon topology scenarios/example.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/macon-testbed
+    permissions:
+      id-token: write   # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  # Real PyPI: enable once the TestPyPI releases are checked (same setup on pypi.org,
+  # environment "pypi").
+  # pypi:
+  #   needs: testpypi
+  #   runs-on: ubuntu-latest
+  #   environment:
+  #     name: pypi
+  #     url: https://pypi.org/p/macon-testbed
+  #   permissions:
+  #     id-token: write
+  #   steps:
+  #     - uses: actions/download-artifact@v4
+  #       with:
+  #         name: dist
+  #         path: dist/
+  #     - uses: pypa/gh-action-pypi-publish@release/v1

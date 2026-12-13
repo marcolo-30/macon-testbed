@@ -3,6 +3,7 @@
 cluster (only if the topology differs, and only with --yes) -> apps -> agents.
 Apps and agents come from plug-ins (macon/plugins.py); missing ones are skipped.
 """
+import inspect
 import json
 import os
 import shutil
@@ -13,10 +14,11 @@ from datetime import datetime, timezone
 
 import yaml
 
+import macon
 from macon import health, infra, plugins, topology
 from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
-from macon.topology import REPO
+from macon import paths
 
 AGENTS_NS = "macon-agents"
 
@@ -27,7 +29,7 @@ def _now():
 
 
 def results_dir():
-    return os.environ.get("MACON_RESULTS_DIR") or str(REPO / "results")
+    return os.environ.get("MACON_RESULTS_DIR") or str(paths.workspace() / "results")
 
 
 def run_id(scenario, arm, seed):
@@ -69,6 +71,16 @@ def cluster_step(scenario, kube, yes=False, log=print):
 
 # --- apps --------------------------------------------------------------------
 
+def _build(mod, scenario):
+    """mod.build(scenario=...) when the plug-in takes it (macon/images.py decides local
+    build + import or registry), else the older mod.build()."""
+    try:
+        params = inspect.signature(mod.build).parameters
+    except (TypeError, ValueError):
+        params = {}
+    return mod.build(scenario=scenario) if "scenario" in params else mod.build()
+
+
 def _deployments(docs):
     return [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs if d.get("kind") == "Deployment"]
 
@@ -91,7 +103,7 @@ def apps_up(scenario, kube, build=False, log=print):
             log("    build")
             if not kube.dry_run:
                 # build_app(app, scenario): plug-ins whose images depend on the app (container)
-                mod.build_app(app, scenario) if hasattr(mod, "build_app") else mod.build()
+                mod.build_app(app, scenario) if hasattr(mod, "build_app") else _build(mod, scenario)
         kube.ensure_namespace(app["namespace"], {"macon/scenario": scenario["name"], "macon/app": app["name"],
                                                  "macon/domain": app["domain"]})
         kube.apply(docs)
@@ -148,7 +160,7 @@ def agents_up(scenario, kube, arm, run, build=False, log=print):
     if build and hasattr(mod, "build"):
         log("    build")
         if not kube.dry_run:
-            mod.build()
+            _build(mod, scenario)
     docs = docs_of(mod.render(scenario, arm, run))
     kube.apply(docs)
     for ns, name in _deployments(docs):
@@ -202,7 +214,7 @@ def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
 
 def _git():
     def git(*args):
-        p = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
+        p = subprocess.run(["git", *args], cwd=paths.workspace(), capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
     return {"sha": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
 
@@ -211,7 +223,7 @@ def load_duration_s(scenario, seed):
     """Longest load schedule of the apps (profile + seed), for the wait timeout."""
     longest = 0
     for app in scenario["apps"]:
-        p = subprocess.run([sys.executable, str(REPO / "scripts" / "loadgen-schedule.py"),
+        p = subprocess.run([sys.executable, str(paths.resource("scripts", "loadgen-schedule.py")),
                             "--profile", app["load"]["profile"], "--seed", str(seed)],
                            capture_output=True, text=True)
         if p.returncode == 0:
@@ -280,7 +292,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
     policy, params = arm_policy(scenario, arm)
     manifest = {"run_id": run, "scenario": scenario["name"], "scenario_path": scenario["path"],
                 "arm": arm, "seed": seed, "policy": policy, "params": params,
-                "git": _git(), "argv": sys.argv, "status": "running", "times": {"start": _now()}}
+                "git": _git(), "macon_version": macon.__version__, "argv": sys.argv, "status": "running", "times": {"start": _now()}}
     mpath = os.path.join(outdir, "manifest.json")
 
     def save():

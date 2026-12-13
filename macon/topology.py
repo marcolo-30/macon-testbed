@@ -12,11 +12,11 @@ serialisation of the same inputs (counts, profiles, workers) kept from the
 Terraform era (v0.8 and earlier); the cluster itself is managed by macon/infra/.
 """
 import json
-from pathlib import Path
 
+from macon import paths
 from macon.infra import defaults
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = paths.REPO   # the checkout root; kept for compatibility: use macon.paths
 
 LINK_KEYS = tuple(defaults.LINK_PROFILES)
 TIERS = ("edge", "fog", "cloud")

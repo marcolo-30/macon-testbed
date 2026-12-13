@@ -3,7 +3,8 @@
 One agent per domain (Deployment agent-<domain>, pinned to the domain's first
 fog) and, with agents.cloud_agent, one monitor-only agent per cloud node
 (agent-<cloud>, on that node). All live in the namespace macon-agents and use
-the image built from agent/ (default macon-agent:dev, imported into k3d).
+the image of macon/images.py: built from agent/ as macon-agent:dev and imported into
+k3d (images.source local), or <registry>/macon-agent@<digest> (images.source registry).
 
 Each agent gets:
 - a ConfigMap agent-<x>-conf with app.conf, metrics.conf and policy.conf
@@ -51,7 +52,9 @@ import time
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+from macon import paths
+
+REPO = paths.REPO   # the checkout root; kept for compatibility: use macon.paths
 NAMESPACE = "macon-agents"
 DEFAULT_IMAGE = "macon-agent:dev"
 CLUSTER = "continuum"
@@ -158,11 +161,11 @@ def per_app(scenario, app_name):
 
 
 def _ship_model(params, files, key="model"):
-    """A relative params.model is read from the repo into the ConfigMap (files) and
+    """A relative params.model is read from the workspace (else the shipped ml/models) into the ConfigMap (files) and
     params.model points to it under /config. Returns the new params."""
     model = params.get("model")
     if model and not os.path.isabs(model):
-        path = os.path.join(REPO, model)
+        path = str(paths.find(model))
         if not os.path.isfile(path):
             raise RuntimeError(f"policy model {model} not found (train it first: make ml-train)")
         key = key + os.path.splitext(model)[1]                   # model.pkl / model.json
@@ -233,7 +236,7 @@ def _policy_of(scenario, arm):
         raise ValueError(f"arm {arm!r} runs no agents")
     if arm == "reactive":
         return scenario.get("agents", {}).get("policy") or "reactive"
-    if os.path.isfile(os.path.join(REPO, "agent", "policies", f"{arm}.py")):
+    if paths.find(f"agent/policies/{arm}.py").is_file():
         return arm
     raise ValueError(f"arm {arm!r}: no agent/policies/{arm}.py")
 
@@ -270,7 +273,7 @@ def mgmt_host_of(scenario):
     return collector.rsplit(":", 1)[0] if collector else MGMT_HOST
 
 
-def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=True,
+def render(scenario, arm, run_id, image=None, passwords=None, register=True,
            image_id=None, mgmt_host=None):
     """Kubernetes documents (JSON text, one per item) for the agents of `arm`.
 
@@ -279,6 +282,9 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
     """
     if arm in NO_AGENT_ARMS:
         return []
+    from macon import images
+    image = images.ref("agent", scenario, override=image)
+    pull = images.pull_policy("agent", scenario)
     mgmt_host = mgmt_host or mgmt_host_of(scenario)
     policy = _policy_of(scenario, arm)
     params = params_of(scenario, arm)
@@ -388,7 +394,7 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
                         "securityContext": {"runAsNonRoot": True, "runAsUser": 1000,
                                             "runAsGroup": 1000},
                         "containers": [{
-                            "name": "agent", "image": image, "imagePullPolicy": "IfNotPresent",
+                            "name": "agent", "image": image, "imagePullPolicy": pull,
                             "env": _env(env) + [{"name": "AGENT_PASSWORD", "valueFrom": {
                                 "secretKeyRef": {"name": SECRET, "key": a["user"]}}}],
                             "resources": {"requests": {"cpu": "50m", "memory": "128Mi"},
@@ -424,7 +430,7 @@ def redact(docs):
 # --- side effects ------------------------------------------------------------
 
 def _kubeconfig():
-    return os.environ.get("KUBECONFIG") or str(REPO / "infra" / ".generated" / "kubeconfig-continuum.yaml")
+    return os.environ.get("KUBECONFIG") or str(paths.workspace() / "infra" / ".generated" / "kubeconfig-continuum.yaml")
 
 
 def kubectl(args, input=None, check=True):
@@ -467,13 +473,17 @@ def unregister_accounts(users, domain):
         _ejabberdctl(["unregister", user, domain])
 
 
-def build(image=DEFAULT_IMAGE, cluster=CLUSTER):
+def build(image=DEFAULT_IMAGE, cluster=CLUSTER, scenario=None):
     """docker build agent/ -> image, then k3d image import (same tag: the
-    Deployment's macon/image-id annotation restarts the pods on deploy)."""
-    subprocess.run(["docker", "build", "-q", "-t", image, str(REPO / "agent")], check=True,
-                   stdout=subprocess.DEVNULL)
-    subprocess.run(["k3d", "image", "import", image, "-c", cluster], check=True,
-                   stdout=subprocess.DEVNULL)
+    Deployment's macon/image-id annotation restarts the pods on deploy).
+    With a scenario, macon/images.py decides (images.source registry: nothing to build)."""
+    from macon import images
+    quiet = lambda cmd: subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)  # noqa: E731
+    if scenario is not None:
+        if not images.ensure(scenario, ["agent"], runner=quiet, quiet=True):
+            return None
+        return image_id(images.ref("agent", scenario))
+    images.build_local(image, "agent", cluster, runner=quiet, quiet=True)
     return image_id(image)
 
 
@@ -483,9 +493,12 @@ def image_id(image=DEFAULT_IMAGE):
     return p.stdout.strip().split(":")[-1][:16] or None
 
 
-def deploy(scenario, arm, run_id, image=DEFAULT_IMAGE, wait_s=180):
+def deploy(scenario, arm, run_id, image=None, wait_s=180):
     """Render (registering the XMPP accounts), apply and wait for the rollouts."""
-    docs = render(scenario, arm, run_id, image=image, image_id=image_id(image))
+    from macon import images
+    local = images.source(scenario) == "local"
+    image = images.ref("agent", scenario, override=image)
+    docs = render(scenario, arm, run_id, image=image, image_id=image_id(image) if local else None)
     if not docs:
         return []
     kubectl(["apply", "-f", "-"], input="\n---\n".join(docs))
@@ -568,7 +581,7 @@ def main(argv):
     elif cmd == "deploy":
         arm = args[1] if len(args) > 1 else "reactive"
         run = args[2] if len(args) > 2 else f"{scenario['name']}-{arm}"
-        print(" ".join(deploy(scenario, arm, run, image=args[3] if len(args) > 3 else DEFAULT_IMAGE)))
+        print(" ".join(deploy(scenario, arm, run, image=args[3] if len(args) > 3 else None)))
     elif cmd == "collect":
         print(json.dumps(collect(scenario, args[1], args[2])))
     elif cmd == "delete":

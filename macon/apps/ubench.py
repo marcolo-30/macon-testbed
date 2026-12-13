@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from macon import images, paths
 from macon.apps import common
 from macon.apps.common import RenderError
 
@@ -25,16 +26,19 @@ SERVICE_KEYS = {"job", "calls", "mode", "response_kib", "state_mib", "restore_ms
 NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,40}[a-z0-9])?$")
 
 
-def build(tag=IMAGE, cluster=common.CLUSTER):
+def build(tag=IMAGE, cluster=common.CLUSTER, scenario=None):
+    """Local source: build + import (macon/images.py); registry: nothing to build."""
+    if scenario is not None:
+        return images.ensure(scenario, ["ubench"])
     common.build_image(CONTEXT, tag, cluster)
 
 
 # --- graph ------------------------------------------------------------------------------
-def load_graph(spec_path, repo=common.REPO):
+def load_graph(spec_path, repo=None):
     if not spec_path:
         raise RenderError("ubench app needs `spec`: a service graph such as apps/ubench/examples/chain-3.yaml")
     path = Path(spec_path)
-    path = path if path.is_absolute() else Path(repo) / path
+    path = path if path.is_absolute() else (Path(repo) / path if repo is not None else paths.find(path))
     try:
         with open(path, encoding="utf-8") as f:
             graph = yaml.safe_load(f)
@@ -135,7 +139,7 @@ def placement(app, scenario, graph=None):
 def render(app, scenario):
     graph = load_graph(app["spec"])
     nodes = placement(app, scenario, graph)
-    image = app.get("params", {}).get("image", IMAGE)
+    image = images.ref("ubench", scenario, override=app.get("params", {}).get("image"))
     mounted = dict(graph, qos=app["qos"])           # the scenario's qos replaces the graph's
     out = [common.namespace(app),
            common.configmap(app, "ubench-graph", {"graph.yaml": common.dump(mounted)})]
@@ -143,7 +147,7 @@ def render(app, scenario):
         env = common.env_list({"SERVICE": name, "GRAPH_FILE": "/config/graph.yaml"})
         env += common.otel_env(app, f"{app['name']}-{name}", component=name)
         container = {
-            "name": "ubench", "image": image, "imagePullPolicy": "Never",
+            "name": "ubench", "image": image, "imagePullPolicy": images.pull_policy("ubench", scenario),
             "ports": [{"containerPort": PORT}], "env": env,
             "volumeMounts": [{"name": "graph", "mountPath": "/config"}],
             "readinessProbe": {"httpGet": {"path": "/health", "port": PORT}, "periodSeconds": 2},

@@ -27,13 +27,13 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from macon import topology
+from macon import images, topology
 from macon.infra import defaults, incluster
 from macon.kube import Kube
-from macon.topology import REPO
+from macon import paths as _paths
 
-GENERATED = REPO / "infra" / ".generated"
-NETPROBE_DIR = REPO / "tools" / "netprobe"
+GENERATED = _paths.workspace() / "infra" / ".generated"
+NETPROBE_DIR = _paths.resource("tools", "netprobe")
 NETPROBE_INPUTS = ("probe.py", "Dockerfile", "requirements.txt")
 NETPROBE_IMAGE = "netprobe:dev"
 SYSTEM_DEPLOYMENTS = ("coredns", "local-path-provisioner", "metrics-server")
@@ -164,6 +164,7 @@ def desired(scenario):
     return {"cluster": cluster, "network": network, "collector": collector, "config": config,
             "config_sha": hashlib.sha256(config.encode()).hexdigest(), "workers": workers,
             "netem": netem_specs(scenario, cluster), "netprobe_sha": netprobe_digest(),
+            "images_source": images.source(scenario),
             "ram_mb": topology.ram_mb(scenario), "ram_budget_mb": scenario["topology"]["ram_budget_mb"]}
 
 
@@ -508,7 +509,7 @@ def decide(want, state, live):
 
     acts = []
     if not live.get("kubeconfig_ok", True):
-        acts.append(_act("kubeconfig", f"write {paths(cluster)['kubeconfig'].relative_to(REPO)} (missing or stale)"))
+        acts.append(_act("kubeconfig", f"write {_paths.display(paths(cluster)['kubeconfig'])} (missing or stale)"))
     if not live["tainted"]:
         acts.append(_act("taint", f"taint {server_container(cluster)} {CP}=true:NoSchedule"))
     loose = [d for d, ok in live["system_pods"].items() if not ok]
@@ -542,7 +543,9 @@ def decide(want, state, live):
                                       f"{'; '.join(diffs[:3])}{more}", c))
     if not states_ok or state.get("netprobe_sha") != want["netprobe_sha"]:
         why = "no record of a build for this cluster" if not states_ok else "tools/netprobe changed"
-        acts.append(_act("netprobe", f"build {NETPROBE_IMAGE}, k3d image import, restart ds/netprobe ({why})"))
+        how = (f"build {NETPROBE_IMAGE}, k3d image import, restart ds/netprobe" if want.get("images_source", "local")
+               == "local" else "netprobe from the registry (images.source registry), apply ds/netprobe")
+        acts.append(_act("netprobe", f"{how} ({why})"))
     if live["incluster_differs"]:
         acts.append(_act("incluster", f"apply the measurement layer ({n} OTel agent DaemonSets, netprobe): "
                                       "live objects differ (kubectl diff)"))
@@ -664,10 +667,8 @@ def up(scenario, yes=False, log=print):
 
     rebuilt = False
     if full or "netprobe" in kinds:
-        log(f"--- {NETPROBE_IMAGE}: build and import")
-        _run(["docker", "build", "-q", "-t", NETPROBE_IMAGE, str(NETPROBE_DIR)])
-        _run(["k3d", "image", "import", NETPROBE_IMAGE, "-c", cluster])
-        rebuilt = True
+        log("--- netprobe image")
+        rebuilt = bool(images.ensure(scenario, ["netprobe"], log=log, runner=_run, quiet=True))
     if full or kinds & {"incluster", "netprobe"}:
         log("--- measurement layer (OTel agents, netprobe)")
         incluster.apply(scenario, kube, want["collector"], log=log, restart=rebuilt)

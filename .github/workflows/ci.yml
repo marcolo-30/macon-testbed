@@ -23,6 +23,12 @@ jobs:
         run: |
           pip install -r macon/requirements.txt
           python3 -m unittest discover -s macon/tests -t .
+      - name: pip package builds and runs outside the checkout
+        run: |
+          python3 -m pip install build
+          python3 -m build --outdir /tmp/dist
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install /tmp/dist/*.whl
+          cd "$(mktemp -d)" && /tmp/v/bin/macon init ws && cd ws && /tmp/v/bin/macon validate scenarios/example.yaml
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.2

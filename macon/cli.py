@@ -1,6 +1,9 @@
 """macon: one scenario file -> topology preview, cluster, apps, agents, runs.
 
     python3 -m macon topology scenarios/example.yaml
+    macon init ws && cd ws && macon doctor && macon stack up   # installed with pip
+
+Files: macon/paths.py (shipped resources vs. the workspace).
 """
 import argparse
 import json
@@ -8,7 +11,8 @@ import os
 import subprocess
 import sys
 
-from macon import infra, runner, scenario as scenario_mod, topology
+import macon
+from macon import images, infra, paths, runner, scenario as scenario_mod, topology
 from macon.scenario import ScenarioError, load
 
 
@@ -81,7 +85,7 @@ def infra_scenario(args):
             raise ScenarioError("--cluster-name only applies to the k3d backend")
         block = {k: v for k, v in sc["infra"].items() if k != "kubeconfig"}
         block["cluster_name"] = args.cluster_name
-        sc["infra"] = scenario_mod._infra(block, topology.REPO)
+        sc["infra"] = scenario_mod._infra(block)
     return sc
 
 
@@ -109,17 +113,21 @@ def cmd_infra(sc, args):
 
 
 def cmd_verify(sc, args):
-    """make verify with the scenario's counts and design values (read-only checks)."""
+    """scripts/verify.sh (what `make verify` runs) with the scenario's counts and design
+    values (read-only checks), in the workspace (its kubeconfig and compose project)."""
     mv, _ = topology.make_vars(sc)
-    env = dict(os.environ)
+    counts = {k: str(mv[k]) for k in ("FOG", "EDGE_PER_FOG", "CLOUD")}
+    ws = paths.workspace()
+    env = dict(os.environ, MACON_HOME=str(ws), **counts)
     env.update(topology.verify_env(sc))
-    argv = ["make", "verify"] + [f"{k}={v}" for k, v in mv.items()]
-    print("$ " + " ".join(argv) + " (with DESIGN_LINKS_JSON / DESIGN_NODES_JSON from the scenario)")
+    argv = ["bash", str(paths.resource("scripts", "verify.sh"))]
+    print("$ " + " ".join(f"{k}={v}" for k, v in counts.items()) + " " + " ".join(argv)
+          + " (with DESIGN_LINKS_JSON / DESIGN_NODES_JSON from the scenario)")
     if args.dry_run:
         for k, v in topology.verify_env(sc).items():
             print(f"export {k}='{v}'")
         return 0
-    return subprocess.run(argv, cwd=topology.REPO, env=env).returncode
+    return subprocess.run(argv, cwd=ws, env=env).returncode
 
 
 def cmd_up(sc, args):
@@ -161,9 +169,69 @@ def cmd_validate(sc, args):
     return 1 if contract.check(sc, args.prometheus, args.window_s) else 0
 
 
+def cmd_doctor(args):
+    from macon import doctor
+    return doctor.main()
+
+
+def cmd_init(args):
+    from macon import workspace
+    workspace.init(args.dir)
+    return 0
+
+
+def stack_scenario(args):
+    """The cluster of `macon stack`: a scenario, the counts, or the Makefile defaults (1/1/1)."""
+    if not args.scenario:
+        for k in ("fog", "edge_per_fog", "cloud"):
+            if getattr(args, k) is None:
+                setattr(args, k, 1)
+    return infra_scenario(args)
+
+
+def cmd_stack(args):
+    from macon import workspace
+    st = workspace.Stack()
+    if args.no_cluster:
+        sc = None
+    else:
+        try:
+            sc = stack_scenario(args)
+        except ScenarioError as e:
+            print(f"invalid scenario: {e}", file=sys.stderr)
+            return 2
+    if args.action == "up":
+        st.up(sc, yes=args.yes, cluster=not args.no_cluster)
+    else:
+        st.down(sc, cluster=not args.no_cluster)
+    return 0
+
+
+# Commands that take no scenario: fn(args)
+NO_SCENARIO = ("doctor", "init", "stack")
+
+
 def parser():
     p = argparse.ArgumentParser(prog="macon", description="MACON testbed scenarios (docs/scenario.md)")
+    p.add_argument("--version", action="version", version=f"macon-testbed {macon.__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("doctor", help="check the prerequisites (PASS / WARN / FAIL; exit 1 on FAIL)")
+    s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("init", help="create a workspace: compose.yaml, .env (new secrets), management/, scenarios/")
+    s.add_argument("dir", nargs="?", default=".", help="directory (default: the current one); never overwrites")
+    s.set_defaults(fn=cmd_init)
+    s = sub.add_parser("stack", help="management plane (docker compose in the workspace) + cluster: up | down")
+    s.add_argument("action", choices=("up", "down"))
+    s.add_argument("scenario", nargs="?", help="scenario YAML file whose cluster to create (or the counts below)")
+    s.add_argument("--fog", type=int, help="FOG (default 1 without a scenario)")
+    s.add_argument("--edge-per-fog", type=int, help="EDGE_PER_FOG (default 1)")
+    s.add_argument("--cloud", type=int, help="CLOUD (default 1)")
+    s.add_argument("--ram-budget-mb", type=int, help="RAM_BUDGET_MB (default 9000 with the counts)")
+    s.add_argument("--cluster-name", help="k3d cluster name (default: the scenario's, else continuum)")
+    s.add_argument("--no-cluster", action="store_true", help="the management plane only")
+    s.add_argument("--yes", action="store_true", help="up: allow recreating a cluster that differs")
+    s.set_defaults(fn=cmd_stack)
 
     def add(name, fn, help_):
         s = sub.add_parser(name, help=help_)
@@ -177,7 +245,7 @@ def parser():
     s.add_argument("--window-s", type=int, default=120, help="look back this many seconds (default 120)")
     add("topology", cmd_topology, "preview nodes, domains, links and RAM (applies nothing)")
     add("plan", cmd_plan, "what the infra backend would change in the cluster (applies nothing)")
-    s = add("verify", cmd_verify, "make verify against the scenario's nodes, limits and design RTTs (read-only)")
+    s = add("verify", cmd_verify, "scripts/verify.sh (make verify) against the scenario's nodes, limits and design RTTs (read-only)")
     s.add_argument("--dry-run", action="store_true", help="print the command and its environment only")
     s = add("up", cmd_up, "cluster (if it differs, with --yes) + apps + agents")
     s.add_argument("--yes", action="store_true", help="allow creating / changing the cluster")
@@ -208,11 +276,23 @@ def parser():
     s = add("report", cmd_report, "per-run QoS, migrations and cost, arms compared by seed (Wilcoxon)")
     s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     s.add_argument("--keep-stalled", action="store_true", help="keep runs during which the testbed stalled")
+    images.add_parser(sub)
     return p
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.cmd == "images":
+        return images.main_args(args)
+    if args.cmd in NO_SCENARIO:
+        try:
+            return args.fn(args)
+        except (RuntimeError, subprocess.CalledProcessError) as e:
+            print(f"ABORTED: {e}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("\ninterrupted", file=sys.stderr)
+            return 130
     try:
         sc = infra_scenario(args) if args.cmd == "infra" else load(args.scenario)
     except ScenarioError as e:

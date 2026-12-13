@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.9.0` (2026-12-13)
+**Current version:** `v0.10.0` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -25,7 +25,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.7.0` | Scenarios: infrastructure, agents and applications deployed from one scenario file; common application QoS contract; general application (µBench); agents as pods; proactive policy compared in a 4-arm experiment | Done |
 | `v0.8.0` | Bring your own application: generic `container` app type declared in the scenario (image, components, load endpoint), node and link profiles in the scenario, guide and template, `macon validate` checks the QoS contract, several apps per agent | Done |
 | `v0.9.0` | Infrastructure in Python (no Terraform needed: `macon/infra/`, `macon/workloads.py`), `infra:` block with backends `k3d` (emulated) and `existing` (bring your own cluster), AWS module for users (`deploy/aws/`, validated offline only), architecture diagram, LICENSE (Apache-2.0) and CITATION.cff | Done |
-| `v0.10.0` | Packaging: `pip install` CLI (`macon doctor/init/up/run/report/down`), `macon-agent` library usable on real clusters, images on a registry pinned by digest | Planned |
+| `v0.10.0` | Packaging: `pip install macon-testbed` (TestPyPI; `macon doctor/init/stack/up/run/report/down`), `macon-agent` library usable on real clusters, multi-arch images on GHCR (`images: {source: registry}`, digests in `macon/images.lock.yaml`) | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
@@ -140,7 +140,7 @@ Nodes are identified by labels, not by container names.
 - System pods (CoreDNS, metrics-server) run on the control plane only.
 - A migration recreates the pod (no live migration); an agent manages every app of its domain and moves one component at a time across them (lowest `agents.per_app` priority, then worst QoS, first).
 - One load generator (k6 on the control plane).
-- The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images must come from a registry: `k3d image import` only exists on the emulator.
+- The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images come from a registry (`images.source: registry`, docs/scenario.md "Images"): the multi-arch GHCR images of `.github/workflows/images.yml`, pinned in `macon/images.lock.yaml` once published (until then the digests are empty and manifests fall back to tags with a warning).
 
 ## 1. Prerequisites
 
@@ -212,6 +212,18 @@ python3 -m macon report scenarios/e2e-ubench.yaml
 | OTLP endpoint (for apps) | `localhost:4317` (gRPC), `localhost:4318` (HTTP) |
 
 Stop without losing data: `make down`. Remove the cluster: `make cluster-down`. Wipe **everything**, volumes included: `make stack-nuke`.
+
+Without cloning (v0.10, TestPyPI for now; [docs/guide/01-install.md](docs/guide/01-install.md), Option A):
+
+```bash
+pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ macon-testbed
+macon init ~/macon-ws && cd ~/macon-ws   # compose.yaml, .env with generated secrets, management/, scenarios/
+macon doctor                             # prerequisites: PASS / WARN / FAIL
+macon stack up                           # management plane + k3d cluster (no make needed)
+macon up scenarios/example.yaml
+```
+
+Releases: [docs/packaging.md](docs/packaging.md).
 
 ## 3. What persists (and what doesn't)
 

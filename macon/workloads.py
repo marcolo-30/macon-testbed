@@ -27,15 +27,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from macon.topology import REPO
+from macon import images, paths
 
 CLUSTER = "continuum"
 APP_IMAGE = "qos-app:dev"
-APP_DIR = REPO / "apps" / "qos-app"
-APP_MANIFEST = REPO / "k8s" / "apps" / "qos-app.yaml"
-RBAC_MANIFEST = REPO / "k8s" / "apps" / "macon-agent-rbac.yaml"
-AGENT_SCRIPT = REPO / "scripts" / "agent-kubeconfig.sh"
-GENERATED = REPO / "workloads" / ".generated"
+APP_DIR = paths.resource("apps", "qos-app")
+APP_MANIFEST = paths.resource("k8s", "apps", "qos-app.yaml")
+RBAC_MANIFEST = paths.resource("k8s", "apps", "macon-agent-rbac.yaml")
+AGENT_SCRIPT = paths.resource("scripts", "agent-kubeconfig.sh")
+GENERATED = paths.workspace() / "workloads" / ".generated"
 AGENT_KUBECONFIG = GENERATED / "kubeconfig-macon-agent.yaml"
 STATE = GENERATED / "apps-state.json"
 APP_NS, APP_DEPLOY = "apps", "qos-app"
@@ -45,7 +45,7 @@ STEPS = ("image", "app", "rbac")
 
 def admin_kubeconfig(cluster=CLUSTER):
     """The admin kubeconfig infra/ writes for `cluster` (same path workloads/main.tf used)."""
-    return REPO / "infra" / ".generated" / f"kubeconfig-{cluster}.yaml"
+    return paths.workspace() / "infra" / ".generated" / f"kubeconfig-{cluster}.yaml"
 
 
 def sha256(path):
@@ -89,8 +89,8 @@ class Workloads:
 
     def commands(self, step):
         if step == "image":
-            return [["docker", "build", "-t", self.image, str(APP_DIR)],
-                    ["k3d", "image", "import", self.image, "-c", self.cluster]]
+            # the local source of macon/images.py (this layer is emulator-only)
+            return images.build_commands(self.image, str(APP_DIR), self.cluster)
         if step == "app":
             return [self.kubectl("apply", "-f", str(APP_MANIFEST)),
                     self.kubectl("-n", APP_NS, "rollout", "restart", f"deploy/{APP_DEPLOY}"),

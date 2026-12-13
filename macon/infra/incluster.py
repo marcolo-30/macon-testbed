@@ -12,9 +12,10 @@ import re
 
 import yaml
 
-from macon.topology import REPO, node_profile
+from macon import images, paths
+from macon.topology import node_profile
 
-BASE = REPO / "k8s" / "base"
+BASE = paths.resource("k8s", "base")
 OTEL_BASE = BASE / "otel-agent.yaml"
 OTEL_DS = BASE / "otel-agent-daemonset.yaml.tftpl"
 NETPROBE = BASE / "netprobe.yaml"
@@ -53,8 +54,21 @@ def agent_daemonset(node, profile, node_type="sim"):
     return yaml.safe_load(text)
 
 
-def netprobe_docs():
-    return [d for d in yaml.safe_load_all(NETPROBE.read_text()) if d]
+def netprobe_docs(scenario=None):
+    """k8s/base/netprobe.yaml with the image and pull policy of the scenario's images
+    source (macon/images.py: netprobe:dev imported into k3d, or the registry digest)."""
+    docs = [d for d in yaml.safe_load_all(NETPROBE.read_text()) if d]
+    found = False
+    for d in docs:
+        if d.get("kind") == "DaemonSet" and d["metadata"]["name"] == "netprobe":
+            for c in d["spec"]["template"]["spec"]["containers"]:
+                if c["name"] == "netprobe":
+                    c["image"] = images.ref("netprobe", scenario)
+                    c["imagePullPolicy"] = images.pull_policy("netprobe", scenario)
+                    found = True
+    if not found:
+        raise RuntimeError(f"{NETPROBE}: DaemonSet netprobe with container netprobe not found")
+    return docs
 
 
 def render(scenario, collector_endpoint):
@@ -63,7 +77,7 @@ def render(scenario, collector_endpoint):
     for n in scenario["nodes"]:
         node_type = NODE_TYPES.get((scenario.get("infra") or {}).get("backend", "k3d"), "sim")
         docs.append(agent_daemonset(n, node_profile(scenario, n)["profile"], node_type))
-    return docs + netprobe_docs()
+    return docs + netprobe_docs(scenario)
 
 
 def agent_names(scenario):

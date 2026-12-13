@@ -930,7 +930,7 @@ class ClusterAgent(AppLogic, spade.agent.Agent):
         self.kubeconfig_mtime = None
 
         # Hot-reloaded files. In the container the host's agent/ dir is mounted here.
-        config_dir = env("AGENT_CONFIG_DIR", HERE)
+        config_dir = agentconf.config_dir(os.environ, HERE)
         # Policies: POLICIES_DIR, else <config dir>/policies, else the ones in the image.
         self.policies_dir = env("POLICIES_DIR") or next(
             (d for d in (os.path.join(config_dir, "policies"), os.path.join(HERE, "policies"))
@@ -1005,5 +1005,10 @@ async def main():
     print("Agent stopped.")
 
 
-if __name__ == "__main__":
+def run():
+    """Run the agent until SIGTERM/SIGINT (`python agent.py`, `macon-agent`)."""
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run()
