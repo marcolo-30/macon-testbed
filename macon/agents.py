@@ -263,8 +263,15 @@ def _env(pairs):
     return [{"name": k, "value": str(v)} for k, v in pairs.items()]
 
 
+def mgmt_host_of(scenario):
+    """Management plane host as seen from the pods: the host part of infra.collector
+    (host.k3d.internal on the emulator; the management VM/machine on a real cluster)."""
+    collector = (scenario.get("infra") or {}).get("collector")
+    return collector.rsplit(":", 1)[0] if collector else MGMT_HOST
+
+
 def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=True,
-           image_id=None, mgmt_host=MGMT_HOST):
+           image_id=None, mgmt_host=None):
     """Kubernetes documents (JSON text, one per item) for the agents of `arm`.
 
     passwords: {xmpp user: password}; None = new random ones, registered in
@@ -272,6 +279,7 @@ def render(scenario, arm, run_id, image=DEFAULT_IMAGE, passwords=None, register=
     """
     if arm in NO_AGENT_ARMS:
         return []
+    mgmt_host = mgmt_host or mgmt_host_of(scenario)
     policy = _policy_of(scenario, arm)
     params = params_of(scenario, arm)
     agents = plan(scenario)

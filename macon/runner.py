@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import yaml
 
 from macon import health, infra, plugins, topology
+from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
 from macon.topology import REPO
 
@@ -163,8 +164,16 @@ def agents_down(kube, docs, log=print):
 
 # --- commands ----------------------------------------------------------------
 
+def _kube(scenario, dry_run, log):
+    """kubectl bound to the scenario's cluster (infra.kubeconfig when it is not the default)."""
+    kc = (scenario.get("infra") or {}).get("kubeconfig")
+    if kc and os.path.abspath(kc) != os.path.abspath(str(kube_mod.DEFAULT_KUBECONFIG)):
+        return Kube(dry_run=dry_run, log=log, kubeconfig=kc)
+    return Kube(dry_run=dry_run, log=log)
+
+
 def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     cluster_step(scenario, kube, yes=yes, log=log)
     apps_up(scenario, kube, build=build, log=log)
     arm = arm or next((a for a in scenario["arms"] if a not in ("none", "cloud")), "none")
@@ -172,7 +181,7 @@ def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
 
 
 def down(scenario, cluster=False, yes=False, dry_run=False, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     if kube.reachable():
         docs = []
         for arm in scenario["arms"]:
@@ -344,7 +353,7 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
         failed = [j for j, s in manifest["jobs"].items() if s not in ("complete", "dry-run")]
         manifest["status"] = "load-failed" if failed else "ok"
         if not kube.dry_run:
-            manifest["health"] = host_health(manifest, log)
+            manifest["health"] = host_health(manifest, log, prometheus_url=(scenario.get("infra") or {}).get("prometheus_url"))
     except BaseException as e:
         manifest["status"] = f"aborted: {type(e).__name__}: {e}"
         raise
@@ -358,10 +367,10 @@ def run_one(scenario, kube, arm, seed, outdir, post_s=60, settle_s=30, log=print
     return manifest
 
 
-def host_health(manifest, log=print):
+def host_health(manifest, log=print, prometheus_url=None):
     """Did the testbed stall (host sleep, VM freeze) during the load? See macon/health.py."""
     t = manifest["times"]
-    url = os.environ.get("PROMETHEUS_URL", "http://localhost:9090")
+    url = os.environ.get("PROMETHEUS_URL") or prometheus_url or "http://localhost:9090"
     try:
         h = health.check(url, int(t["load_start"]["epoch"]), int(t["load_end"]["epoch"]) + 1)
     except Exception as e:                       # Prometheus unreachable: say so, do not fail the run
@@ -374,7 +383,7 @@ def host_health(manifest, log=print):
 
 
 def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):
-    kube = Kube(dry_run=dry_run, log=log)
+    kube = _kube(scenario, dry_run, log)
     runs = [(arm, seed, os.path.join(results_dir(), run_id(scenario, arm, seed)))
             for arm, seed in run_order(scenario["arms"], scenario["seeds"])]
     taken = [d for _, _, d in runs if os.path.exists(d)]

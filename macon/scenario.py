@@ -366,7 +366,8 @@ def _infra(raw, repo):
                 "prometheus_url": _url(raw.get("prometheus_url", infra_defaults.PROMETHEUS_URL),
                                        "infra.prometheus_url")}
     if backend == "existing":
-        _keys(raw, "infra", ("backend", "kubeconfig", "collector", "prometheus_url", "label_nodes"),
+        _keys(raw, "infra", ("backend", "kubeconfig", "collector", "prometheus_url", "label_nodes",
+                             "nodes", "emulate_latency"),
               required=("kubeconfig", "collector"))
         kc = raw["kubeconfig"]
         if not isinstance(kc, str) or not kc:
@@ -380,7 +381,8 @@ def _infra(raw, repo):
                 "collector": _hostport(raw["collector"], "infra.collector"),
                 "prometheus_url": _url(raw.get("prometheus_url", infra_defaults.PROMETHEUS_URL),
                                        "infra.prometheus_url"),
-                "label_nodes": label}
+                "label_nodes": label,
+                **{k: raw[k] for k in ("nodes", "emulate_latency") if k in raw}}
     _fail(f"infra.backend: must be 'k3d' or 'existing' (got {backend!r})")
 
 
@@ -428,6 +430,12 @@ def resolve(raw, path, repo=topology.REPO):
     if len(set(seeds)) != len(seeds):
         _fail("seeds: duplicate seed")
 
+    if infra["backend"] == "existing":            # node mapping etc. need the resolved nodes
+        from macon.infra import existing
+        try:
+            existing.config({"infra": infra, "nodes": nodes})
+        except existing.InfraError as e:
+            _fail(str(e))
     return {
         "name": name,
         "topology": dict({"ram_budget_mb": budget}, **design),

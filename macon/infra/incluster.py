@@ -21,11 +21,11 @@ NETPROBE = BASE / "netprobe.yaml"
 NAMESPACE = "observability"
 # Collector endpoint written in k8s/base/otel-agent.yaml (replaced by the backend's)
 BASE_COLLECTOR = "host.k3d.internal:4317"
-_VAR = re.compile(r"\$\{(name|tier|profile)\}")
+_VAR = re.compile(r"\$\{(name|tier|profile|type)\}")
 
 
 def _template(text, values):
-    """Terraform templatefile() for the ${name} / ${tier} / ${profile} placeholders only."""
+    """Terraform-style ${name} / ${tier} / ${profile} / ${type} placeholders only."""
     return _VAR.sub(lambda m: str(values[m.group(1)]), text)
 
 
@@ -44,8 +44,12 @@ def base_docs(collector_endpoint):
     return docs
 
 
-def agent_daemonset(node, profile):
-    text = _template(OTEL_DS.read_text(), {"name": node["name"], "tier": node["tier"], "profile": profile})
+NODE_TYPES = {"k3d": "sim", "existing": "real"}     # continuum.type attribute per backend
+
+
+def agent_daemonset(node, profile, node_type="sim"):
+    text = _template(OTEL_DS.read_text(), {"name": node["name"], "tier": node["tier"], "profile": profile,
+                                           "type": node_type})
     return yaml.safe_load(text)
 
 
@@ -57,7 +61,8 @@ def render(scenario, collector_endpoint):
     """Every object of the measurement layer, in apply order (list of dicts)."""
     docs = base_docs(collector_endpoint)
     for n in scenario["nodes"]:
-        docs.append(agent_daemonset(n, node_profile(scenario, n)["profile"]))
+        node_type = NODE_TYPES.get((scenario.get("infra") or {}).get("backend", "k3d"), "sim")
+        docs.append(agent_daemonset(n, node_profile(scenario, n)["profile"], node_type))
     return docs + netprobe_docs()
 
 
