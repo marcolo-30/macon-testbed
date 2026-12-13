@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use this testbed, please cite it and the MACON paper below."
+title: "MACON testbed: reproducible edge-fog-cloud continuum for multi-agent orchestration experiments"
+type: software
+authors:
+  - family-names: Loaiza
+    given-names: Marco
+  - family-names: Barbuto
+    given-names: Vincenzo
+  - family-names: Savaglio
+    given-names: Claudio
+  - family-names: Gravina
+    given-names: Raffaele
+license: Apache-2.0
+repository-code: "https://github.com/marcolo-30/macon-testbed"
+keywords:
+  - edge-cloud continuum
+  - multi-agent systems
+  - MAPE-K
+  - SPADE
+  - Kubernetes
+  - k3d
+  - testbed
+preferred-citation:
+  type: conference-paper
+  title: "MACON: Autonomous MAPE-K-Based Orchestration Across the Edge-Cloud Continuum"
+  authors:
+    - family-names: Loaiza
+      given-names: Marco
+    - family-names: Barbuto
+      given-names: Vincenzo
+    - family-names: Savaglio
+      given-names: Claudio
+    - family-names: Gravina
+      given-names: Raffaele
+  collection-title: "International Workshop on IoT Applications and Cyber-Physical Systems in the Edge-Cloud Continuum"
+  year: 2026

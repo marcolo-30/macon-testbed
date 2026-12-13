@@ -394,3 +394,16 @@ The two-apps test found a ping-pong (a component left a node again before its Qo
 ## Security note
 
 The default ejabberd config has no TLS and open in-band registration. It is meant for an isolated test machine, **not** for production or a public network.
+
+## License and citation
+
+Apache License 2.0 ([`LICENSE`](LICENSE)). If you use the testbed, please cite it with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button) and the MACON paper:
+
+```bibtex
+@inproceedings{loaiza2026macon,
+  title     = {{MACON}: Autonomous {MAPE-K}-Based Orchestration Across the Edge--Cloud Continuum},
+  author    = {Loaiza, Marco and Barbuto, Vincenzo and Savaglio, Claudio and Gravina, Raffaele},
+  booktitle = {International Workshop on IoT Applications and Cyber-Physical Systems in the Edge--Cloud Continuum},
+  year      = {2026}
+}
+```
