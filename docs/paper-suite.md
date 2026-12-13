@@ -80,6 +80,9 @@ noisy: nothing else competes with the nodes for the host's CPU.
 
 ### Software
 
+On Ubuntu, the install script of section 2 does all of this for you (Docker
+included); the commands below are the manual way.
+
 ```bash
 # Docker Engine + compose plugin (https://docs.docker.com/engine/install/ubuntu/), then:
 sudo usermod -aG docker $USER      # log out and in again, so `docker` works without sudo
@@ -109,16 +112,19 @@ in after `usermod`. `k3d: command not found`: install it with `macon tools insta
 
 ## 2. Install the testbed
 
-One script checks Python (3.10+), installs its venv package if missing
-(`python3.X-venv`, asks for your sudo password), creates `~/macon-venv`, installs
-macon from TestPyPI and the tested k3d, kubectl and docker buildx:
+One script installs Docker if it is missing (Engine, compose v2 and buildx, and
+adds you to the `docker` group), checks Python (3.10+) and installs its venv package
+if missing (`python3.X-venv`), creates `~/macon-venv`, installs macon from TestPyPI
+and the tested k3d, kubectl and docker buildx. It asks for your sudo password only
+when it installs a system package (`MACON_SKIP_DOCKER=1` leaves Docker alone):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/marcolo-30/macon-testbed/main/scripts/install.sh | bash
 ```
 
 **What you should see:** `macon-testbed 0.10.3`, `installed: k3d, kubectl, buildx`
-and `done.` at the end. The same by hand, if you prefer:
+and `done.` at the end. If it says it added you to the `docker` group, log out and
+in again (or run `newgrp docker`) before `macon doctor`. The same by hand, if you prefer:
 
 ```bash
 sudo apt-get install -y python3-venv      # Ubuntu / Debian: venv is a separate package
