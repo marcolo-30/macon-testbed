@@ -52,7 +52,9 @@ import time
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+from macon import paths
+
+REPO = paths.REPO   # the checkout root; kept for compatibility: use macon.paths
 NAMESPACE = "macon-agents"
 DEFAULT_IMAGE = "macon-agent:dev"
 CLUSTER = "continuum"
@@ -159,11 +161,11 @@ def per_app(scenario, app_name):
 
 
 def _ship_model(params, files, key="model"):
-    """A relative params.model is read from the repo into the ConfigMap (files) and
+    """A relative params.model is read from the workspace (else the shipped ml/models) into the ConfigMap (files) and
     params.model points to it under /config. Returns the new params."""
     model = params.get("model")
     if model and not os.path.isabs(model):
-        path = os.path.join(REPO, model)
+        path = str(paths.find(model))
         if not os.path.isfile(path):
             raise RuntimeError(f"policy model {model} not found (train it first: make ml-train)")
         key = key + os.path.splitext(model)[1]                   # model.pkl / model.json
@@ -234,7 +236,7 @@ def _policy_of(scenario, arm):
         raise ValueError(f"arm {arm!r} runs no agents")
     if arm == "reactive":
         return scenario.get("agents", {}).get("policy") or "reactive"
-    if os.path.isfile(os.path.join(REPO, "agent", "policies", f"{arm}.py")):
+    if paths.find(f"agent/policies/{arm}.py").is_file():
         return arm
     raise ValueError(f"arm {arm!r}: no agent/policies/{arm}.py")
 
@@ -428,7 +430,7 @@ def redact(docs):
 # --- side effects ------------------------------------------------------------
 
 def _kubeconfig():
-    return os.environ.get("KUBECONFIG") or str(REPO / "infra" / ".generated" / "kubeconfig-continuum.yaml")
+    return os.environ.get("KUBECONFIG") or str(paths.workspace() / "infra" / ".generated" / "kubeconfig-continuum.yaml")
 
 
 def kubectl(args, input=None, check=True):

@@ -35,8 +35,10 @@ from pathlib import Path
 
 import yaml
 
-REPO = Path(__file__).resolve().parents[1]
-LOCK = REPO / "macon" / "images.lock.yaml"
+from macon import paths
+
+REPO = paths.REPO   # the checkout root (git tag, relative names)
+LOCK = Path(__file__).resolve().parent / "images.lock.yaml"
 SOURCES = ("local", "registry")
 DEFAULT_SOURCE = {"k3d": "local", "existing": "registry"}
 DEFAULT_PLATFORMS = "linux/amd64,linux/arm64"
@@ -208,9 +210,9 @@ def pull_policy(name, scenario=None):
 
 def build_commands(tag, context, cluster, dockerfile=None, quiet=False):
     """docker build + k3d image import (the local source)."""
-    extra = ["-f", str(REPO / dockerfile)] if dockerfile else []
+    extra = ["-f", str(paths.find(dockerfile))] if dockerfile else []
     q = ["-q"] if quiet else []
-    return [["docker", "build", *q, "-t", tag, *extra, str(REPO / context)],
+    return [["docker", "build", *q, "-t", tag, *extra, str(paths.find(context))],
             ["k3d", "image", "import", tag, "-c", cluster]]
 
 
@@ -249,9 +251,9 @@ def app_lock_path(app, scenario):
     spec = app.get("spec")
     if isinstance(spec, str):
         p = Path(spec)
-        p = p if p.is_absolute() else REPO / p
+        p = paths.find(p)
     else:
-        p = Path((scenario or {}).get("path") or REPO / "scenario.yaml")
+        p = Path((scenario or {}).get("path") or paths.workspace() / "scenario.yaml")
     return p.with_name(p.stem + ".lock.yaml")
 
 
@@ -346,8 +348,8 @@ def push(scenario, registry, platforms=DEFAULT_PLATFORMS, tag=None, log=print, d
                 cmd = ["docker", "buildx", "build", "--platform", platforms, "--push", "-t", f"{repo}:{tag}",
                        "--metadata-file", meta]
                 if b.get("dockerfile"):
-                    cmd += ["-f", str(REPO / b["dockerfile"])]
-                cmd.append(str(REPO / b["context"]))
+                    cmd += ["-f", str(paths.find(b["dockerfile"]))]
+                cmd.append(str(paths.find(b["context"])))
                 log("+ " + " ".join(cmd))
                 if dry_run:
                     continue

@@ -5,10 +5,11 @@
 """
 import os
 import re
+from pathlib import Path
 
 import yaml
 
-from macon import images as images_mod, topology
+from macon import images as images_mod, paths, topology
 from macon.infra import defaults as infra_defaults
 
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
@@ -255,18 +256,18 @@ def _qos(raw, where):
     _fail(f"{where}.kind: must be 'simple', 'graded' or 'composite' (got '{kind}')")
 
 
-def _load(raw, where, repo):
+def _load(raw, where):
     raw = {} if raw is None else raw
     _keys(raw, where, ("profile", "seed", "scale"))
     load = dict(DEFAULT_LOAD, **raw)
-    if not isinstance(load["profile"], str) or not (repo / "loadgen" / "profiles" / f"{load['profile']}.json").is_file():
+    if not isinstance(load["profile"], str) or not paths.find(f"loadgen/profiles/{load['profile']}.json").is_file():
         _fail(f"{where}.profile: loadgen/profiles/{load['profile']}.json not found")
     _int(load["seed"], f"{where}.seed", 0)
     load["scale"] = float(_number(load["scale"], f"{where}.scale"))
     return load
 
 
-def _apps(raw, domains, repo):
+def _apps(raw, domains):
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -295,17 +296,17 @@ def _apps(raw, domains, repo):
             "namespace": f"app-{name}",
             "spec": a.get("spec"),
             "qos": _qos(a["qos"], f"{where}.qos"),
-            "load": _load(a.get("load"), f"{where}.load", repo),
+            "load": _load(a.get("load"), f"{where}.load"),
             "params": params,
         })
     return apps
 
 
-def _agents(raw, repo):
+def _agents(raw):
     raw = {} if raw is None else raw
     _keys(raw, "agents", ("policy", "params", "cloud_agent", "arm_params", "env", "per_app"))
     policy = raw.get("policy", "passive")
-    if policy != "passive" and not (isinstance(policy, str) and (repo / "agent" / "policies" / f"{policy}.py").is_file()):
+    if policy != "passive" and not (isinstance(policy, str) and paths.find(f"agent/policies/{policy}.py").is_file()):
         _fail(f"agents.policy: 'passive' or a file in agent/policies/ (agent/policies/{policy}.py not found)")
     params = raw.get("params") or {}
     if not isinstance(params, dict):
@@ -348,8 +349,10 @@ def _url(value, where):
     return value.rstrip("/")
 
 
-def _infra(raw, repo):
-    """infra block: where the cluster runs. Defaults filled (docs/scenario.md, "Infrastructure")."""
+def _infra(raw, workspace=None):
+    """infra block: where the cluster runs. Defaults filled (docs/scenario.md, "Infrastructure").
+    Generated and relative kubeconfig paths are in the workspace (macon/paths.py)."""
+    repo = Path(workspace) if workspace is not None else paths.workspace()
     raw = {"backend": "k3d"} if raw is None else raw
     if not isinstance(raw, dict):
         _fail("infra: expected a mapping such as {backend: k3d}")
@@ -386,13 +389,14 @@ def _infra(raw, repo):
     _fail(f"infra.backend: must be 'k3d' or 'existing' (got {backend!r})")
 
 
-def resolve(raw, path, repo=topology.REPO):
-    """Validate a parsed scenario (dict) and return the resolved plain-dict form."""
+def resolve(raw, path, workspace=None):
+    """Validate a parsed scenario (dict) and return the resolved plain-dict form.
+    `workspace` (default macon.paths.workspace()) holds the generated kubeconfigs."""
     _keys(raw, "scenario", ("name", "topology", "infra", "images", "domains", "apps", "agents", "arms", "seeds"),
           required=("name", "topology"))
     name = _name(raw["name"], "name", max_len=40)
     fogs, clouds, budget, design, node_over = _topology(raw["topology"])
-    infra = _infra(raw.get("infra"), repo)
+    infra = _infra(raw.get("infra"), workspace)
     try:
         images = images_mod.resolve_block(raw.get("images"), infra["backend"])
     except images_mod.ImagesError as e:
@@ -410,8 +414,8 @@ def resolve(raw, path, repo=topology.REPO):
               "remove nodes or raise topology.ram_budget_mb")
 
     domains = _domains(raw.get("domains"), [f for f, _ in fogs], nodes)
-    apps = _apps(raw.get("apps"), domains, repo)
-    agents = _agents(raw.get("agents"), repo)
+    apps = _apps(raw.get("apps"), domains)
+    agents = _agents(raw.get("agents"))
     for app in agents.get("per_app", {}):
         if app not in {a["name"] for a in apps}:
             _fail(f"agents.per_app.{app}: unknown app (apps: {', '.join(a['name'] for a in apps) or 'none'})")
@@ -420,7 +424,7 @@ def resolve(raw, path, repo=topology.REPO):
     if not isinstance(arms, list) or not arms:
         _fail("arms: expected a non-empty list (none, cloud, reactive, or a policy name)")
     for a in arms:
-        if a not in ARMS and not (isinstance(a, str) and (repo / "agent" / "policies" / f"{a}.py").is_file()):
+        if a not in ARMS and not (isinstance(a, str) and paths.find(f"agent/policies/{a}.py").is_file()):
             _fail(f"arms: unknown arm '{a}' (none, cloud, reactive, or a file in agent/policies/)")
         if a == "cloud" and not clouds:
             _fail("arms: 'cloud' needs a cloud node (topology.clouds >= 1)")

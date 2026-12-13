@@ -1,0 +1,17 @@
+# sdist: the resources that setup.py copies into the wheel (macon/paths.py SHIPPED)
+include LICENSE CITATION.cff README.md setup.py macon/requirements.txt
+include compose.yaml .env.example
+include scripts/verify.sh scripts/loadgen-schedule.py scripts/agent-kubeconfig.sh
+graft k8s/base
+graft k8s/apps
+graft loadgen
+graft tools/netprobe
+graft apps
+graft agent
+graft ml/models
+graft management
+graft scenarios
+prune macon/tests
+prune agent/tests
+global-exclude __pycache__ *.pyc *.pyo
+exclude agent/policy.conf agent/policy-a.conf agent/policy-b.conf agent/policy-cloud.conf

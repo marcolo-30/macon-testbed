@@ -5,8 +5,10 @@
 # Optional environment (set by `macon verify`; without them the macon/infra/defaults.py defaults apply):
 #   DESIGN_LINKS_JSON  {"<relation>": rtt_ms, ...}  design RTT per link relation
 #   DESIGN_NODES_JSON  {"<node>": {"tier", "parent", "cpus", "memory_mb", ...}, ...}  expected workers
+#   MACON_HOME         the workspace (its infra/.generated kubeconfig and compose project);
+#                      default: the repo root of this script (a git checkout)
 set -u
-cd "$(dirname "$0")/.."
+cd "${MACON_HOME:-$(dirname "$0")/..}"
 export KUBECONFIG="$PWD/infra/.generated/kubeconfig-continuum.yaml"
 export DESIGN_LINKS_JSON=${DESIGN_LINKS_JSON:-}
 export DESIGN_NODES_JSON=${DESIGN_NODES_JSON:-}
