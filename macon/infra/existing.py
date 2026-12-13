@@ -371,8 +371,8 @@ def _unlabel(kube, node, log):
 # --- backend interface -------------------------------------------------------------
 
 def _incluster():
-    from macon.infra import incluster
-    return incluster
+    import importlib
+    return importlib.import_module("macon.infra.incluster")
 
 
 def plan(scenario, log=print, kube=None):
