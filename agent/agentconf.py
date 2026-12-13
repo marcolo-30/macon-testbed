@@ -19,6 +19,22 @@ NODE_LABELS = {
 IN_CLUSTER_TOKEN = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
 
+def in_checkout(here):
+    """True when the agent runs from the testbed repository (agent/ next to macon/).
+
+    Then the path defaults are the testbed's (../results, the generated
+    kubeconfig, the agent/ dir as config dir). An installed package
+    (`pip install macon-agent`, the image) uses standard ones instead:
+    ./results, ~/.kube/config and the working directory.
+    """
+    return os.path.isdir(os.path.join(here, "..", "macon"))
+
+
+def config_dir(env, here):
+    """AGENT_CONFIG_DIR, else the agent/ dir (checkout) or the working directory."""
+    return env.get("AGENT_CONFIG_DIR", here if in_checkout(here) else os.getcwd())
+
+
 def node_label_keys(env):
     """{field: label key}. An empty variable keeps the default."""
     return {field: env.get(var) or default for field, (var, default) in NODE_LABELS.items()}
@@ -39,10 +55,14 @@ def kube_auth(env, here, token_path=IN_CLUSTER_TOKEN):
 
     KUBE_AUTH=kubeconfig|incluster forces one; auto (default): KUBECONFIG if set,
     else the ServiceAccount token when running in a pod, else the testbed's
-    generated kubeconfig (../infra/.generated/kubeconfig-continuum.yaml).
+    generated kubeconfig (../infra/.generated/kubeconfig-continuum.yaml) in a
+    checkout, or ~/.kube/config when installed.
     """
     mode = (env.get("KUBE_AUTH") or "auto").lower()
-    default_path = os.path.join(here, "..", "infra", ".generated", "kubeconfig-continuum.yaml")
+    if in_checkout(here):
+        default_path = os.path.join(here, "..", "infra", ".generated", "kubeconfig-continuum.yaml")
+    else:
+        default_path = os.path.join(os.path.expanduser("~"), ".kube", "config")
     if mode not in ("auto", "kubeconfig", "incluster"):
         raise ValueError(f"KUBE_AUTH must be auto, kubeconfig or incluster, not {mode!r}")
     if mode == "incluster":
@@ -87,10 +107,13 @@ def actuator(env):
 
 def events_dir(env, here):
     """Directory of events.jsonl, or None when RESULTS_DIR is set but empty
-    (events then go to stdout only, e.g. in a pod)."""
+    (events then go to stdout only, e.g. in a pod). Default: the repo's results/
+    in a checkout, ./results when installed."""
     if "RESULTS_DIR" in env and not env["RESULTS_DIR"]:
         return None
-    return env.get("RESULTS_DIR") or os.path.join(here, "..", "results")
+    if env.get("RESULTS_DIR"):
+        return env["RESULTS_DIR"]
+    return os.path.join(here, "..", "results") if in_checkout(here) else os.path.join(os.getcwd(), "results")
 
 
 def split_list(value):

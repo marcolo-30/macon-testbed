@@ -26,3 +26,8 @@ agent/policy.conf
 agent/policy-a.conf
 agent/policy-b.conf
 agent/policy-cloud.conf
+
+# Python packaging (python -m build agent/)
+*.egg-info/
+agent/build/
+agent/dist/

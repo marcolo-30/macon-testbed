@@ -12,7 +12,8 @@ sys.path.insert(0, AGENT_DIR)
 
 import agentconf  # noqa: E402
 
-HERE = "/app"
+HERE = "/app"                                   # installed (not next to macon/)
+CHECKOUT = AGENT_DIR                            # the testbed repo's agent/
 
 
 class NodeLabels(unittest.TestCase):
@@ -57,10 +58,14 @@ class KubeAuth(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_default_is_testbed_kubeconfig(self):
-        mode, path = agentconf.kube_auth({}, HERE, token_path=self.token)
+        mode, path = agentconf.kube_auth({}, CHECKOUT, token_path=self.token)
         self.assertEqual(mode, "kubeconfig")
         self.assertTrue(path.endswith(os.path.join("infra", ".generated",
                                                    "kubeconfig-continuum.yaml")))
+
+    def test_installed_default_is_user_kubeconfig(self):
+        mode, path = agentconf.kube_auth({}, HERE, token_path=self.token)
+        self.assertEqual((mode, path), ("kubeconfig", os.path.join(os.path.expanduser("~"), ".kube", "config")))
 
     def test_kubeconfig_env_wins(self):
         env = {"KUBECONFIG": "/kube/k.yaml", "KUBERNETES_SERVICE_HOST": "10.43.0.1"}
@@ -133,9 +138,16 @@ class Backends(unittest.TestCase):
 
 class Misc(unittest.TestCase):
     def test_events_dir(self):
-        self.assertTrue(agentconf.events_dir({}, HERE).endswith("results"))
+        self.assertEqual(os.path.normpath(agentconf.events_dir({}, CHECKOUT)),
+                         os.path.join(os.path.dirname(CHECKOUT), "results"))
+        self.assertEqual(agentconf.events_dir({}, HERE), os.path.join(os.getcwd(), "results"))
         self.assertEqual(agentconf.events_dir({"RESULTS_DIR": "/results"}, HERE), "/results")
         self.assertIsNone(agentconf.events_dir({"RESULTS_DIR": ""}, HERE))
+
+    def test_config_dir(self):
+        self.assertEqual(agentconf.config_dir({}, CHECKOUT), CHECKOUT)
+        self.assertEqual(agentconf.config_dir({}, HERE), os.getcwd())
+        self.assertEqual(agentconf.config_dir({"AGENT_CONFIG_DIR": "/config"}, HERE), "/config")
 
     def test_split_list(self):
         self.assertEqual(agentconf.split_list(" a@x, ,b@x,"), ["a@x", "b@x"])
