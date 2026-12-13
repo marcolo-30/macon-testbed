@@ -27,7 +27,6 @@ jobs:
           - {name: qos-app, context: apps/qos-app, dockerfile: apps/qos-app/Dockerfile}
           - {name: ubench, context: apps/ubench, dockerfile: apps/ubench/Dockerfile}
           - {name: hello, context: apps, dockerfile: apps/examples/hello/Dockerfile}
-          - {name: onco-pipeline, context: apps/onco-pipeline, dockerfile: apps/onco-pipeline/Dockerfile}
     steps:
       - uses: actions/checkout@v5
       - name: names

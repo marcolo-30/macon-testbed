@@ -1,5 +1,5 @@
 # Contract Net ablation (journal): two-apps with n=10 and an arm without
-# cooperation. ub1 (edge-1) and hello (edge-2) saturate their edges and compete
+# cooperation. chain (edge-1) and hello (edge-2) saturate their edges and compete
 # for fog-1, so the d1 agent often finds no room in its own domain: with Contract
 # Net it borrows fog-2/cloud-1 from the other agents. reactive-isolated (same
 # policy, no peers) can only use d1's nodes; reactive-central (same policy, no
@@ -16,7 +16,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -32,7 +32,7 @@ agents:
   policy: reactive
   params: {return: rule}
   per_app:
-    ub1: {priority: 1}
+    chain: {priority: 1}
     hello: {priority: 2}
   cloud_agent: true
 arms: [none, reactive, reactive-isolated, reactive-central]

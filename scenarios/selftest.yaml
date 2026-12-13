@@ -1,0 +1,26 @@
+# Self-test (`macon selftest`, about 15 min): the whole chain with one run.
+# The example app chain (µBench chain-3, the app of docs/reference-results.md) in
+# domain d1, reactive agents, one seed: the agents move `logic` off edge-1 in each burst.
+name: selftest
+topology:
+  fogs:
+    fog-1: {edges: 2}
+    fog-2: {edges: 2}
+  clouds: 1
+  ram_budget_mb: 13000
+domains:
+  d1: {fogs: [fog-1]}
+  d2: {fogs: [fog-2]}
+apps:
+  - name: chain
+    type: ubench
+    domain: d1
+    spec: apps/ubench/examples/chain-3.yaml
+    qos: {kind: graded, slo_ms: 300, tau_ms: 1000}
+    load: {profile: ramp-burst, seed: 1}
+agents:
+  policy: reactive
+  params: {}
+  cloud_agent: true
+arms: [reactive]
+seeds: [1]

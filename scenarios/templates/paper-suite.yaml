@@ -1,0 +1,29 @@
+# The paper's experiments for ONE application (`macon suite`, docs/paper-suite.md).
+#
+#   macon suite plan paper-suite.yaml         # steps, runs and hours (applies nothing)
+#   macon suite run  paper-suite.yaml --yes   # everything; run it again after any stop: it resumes
+#
+# Edit the app block (your application) and, if you want, seeds and steps.
+# Everything else (topology, domains, arms, seeds of each step) comes from the suite.
+name: paper                       # prefix of the scenarios and results (lowercase, digits, '-')
+
+# The example below is `chain`, the app of the reference results
+# (docs/reference-results.md): three services gateway -> logic -> store, `logic`
+# (30 ms of CPU per request) migrable, starting on edge-1. Replace it with yours:
+#   name: myapp
+#   type: container                    # your own image(s): docs/bring-your-own-app.md
+#   spec: apps/myapp/spec.yaml         # start from scenarios/templates/app-spec.yaml
+#   qos: {kind: simple, slo_ms: 300}
+app:
+  name: chain                     # lowercase, digits, '-', at most 16 characters
+  type: ubench                    # built-in synthetic app; yours is `type: container`
+  spec: apps/ubench/examples/chain-3.yaml
+  qos: {kind: graded, slo_ms: 300, tau_ms: 1000}   # or {kind: simple, slo_ms: 300}
+  load: {profile: ramp-burst, scale: 1.0}          # loadgen/profiles/; scale multiplies the request rate
+
+seeds: 10                         # paired seeds per experiment (10 gives p = 0.002 at best)
+
+# All steps, in this order. Remove one to skip it (data and train are needed by
+# four-arms and ablation, which compare the proactive policy).
+steps: [smoke, data, train, four-arms, ablation, hetero]
+# Optional: add `scale` (three domains, 10 worker nodes, needs ~18 GB of RAM for Docker).

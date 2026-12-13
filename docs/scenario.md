@@ -51,7 +51,7 @@ agents:
                                    # (any file in agent/policies/; older ones in policies/legacy/)
   params: {}                       # policy params
   arm_params:                      # optional: params of one arm, merged over params
-    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+    proactive: {model: ml/models/tree-chain-h30.pkl, p_min: 0.7}
   env: {}                          # optional: extra environment of every agent pod
   per_app:                         # optional, per app: priority (lower moves first when several
     app1: {priority: 1, params: {qos_min: 0.9}}   # apps of one agent want a move) and params over `params`

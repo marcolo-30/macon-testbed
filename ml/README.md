@@ -7,9 +7,10 @@ return home are those of `reactive`. This directory builds the data, trains the
 tree, and replays the policies offline.
 
 A model belongs to one application (its load and its nodes). The model in
-`models/` is the one of the v0.7 comparison: `tree-ub1-h30` (µBench `chain-3`,
+`models/` is the one of the v0.7 comparison: `tree-chain-h30` (µBench `chain-3`,
 H = 30 s, trained on `scenarios/ub-data.yaml`, seeds 1-10 without agents; its
-report is `tree-ub1-h30-report.json`). The oncology models live on the branch
+report is `tree-chain-h30-report.json`; it was trained when the app was still called `ub1`,
+so the files record the dataset as `ub1-h30`). The oncology models live on the branch
 `onco`. The older `legacy/proactive_trend` and `legacy/proactive_tree` policies
 are still replayed by `simulate_policy.py`.
 

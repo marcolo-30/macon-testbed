@@ -40,9 +40,3 @@ hello:
   local: hello:dev
   context: apps
   dockerfile: apps/examples/hello/Dockerfile
-onco-pipeline:
-  repository: ghcr.io/marcolo-30/macon-onco-pipeline
-  tag: "v0.10.1"
-  digest: "sha256:0a32f16b776b07c40e54a806d1be8937d003f00f2c1535a15651e11b52067210"
-  local: onco-pipeline:dev
-  context: apps/onco-pipeline

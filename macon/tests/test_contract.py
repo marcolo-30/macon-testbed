@@ -18,8 +18,8 @@ def s(value, **labels):
 
 
 GOOD = {
-    "app_qos": [s(0.97, app="ub1", domain="d1", continuum_node="edge-1")],
-    "app_arrivals_total": [s(240, app="ub1")],
+    "app_qos": [s(0.97, app="chain", domain="d1", continuum_node="edge-1")],
+    "app_arrivals_total": [s(240, app="chain")],
     "app_stage_duration_seconds": [s(240, component=c) for c in ("gateway", "logic", "store")],
     "app_offered_cores": [s(0.3, component=c) for c in ("gateway", "logic", "store")],
 }
@@ -38,26 +38,26 @@ class Contract(unittest.TestCase):
         self.assertNotIn(contract.WARN, self.statuses(GOOD))
 
     def test_several_processes_of_the_entry_are_fine(self):
-        two = [s(0.9, app="ub1", domain="d1", continuum_node="edge-1", component="gateway", service_instance_id=i)
+        two = [s(0.9, app="chain", domain="d1", continuum_node="edge-1", component="gateway", service_instance_id=i)
                for i in ("p1", "p2")]
         self.assertNotIn(contract.WARN, self.statuses(dict(GOOD, app_qos=two)))
 
     def test_qos_from_two_components_warns(self):
-        two = [s(0.9, app="ub1", domain="d1", continuum_node="edge-1", component=c) for c in ("gateway", "logic")]
+        two = [s(0.9, app="chain", domain="d1", continuum_node="edge-1", component=c) for c in ("gateway", "logic")]
         self.assertIn(contract.WARN, self.statuses(dict(GOOD, app_qos=two)))
 
     def test_missing_qos_fails(self):
         self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=[])))
 
     def test_qos_out_of_range_fails(self):
-        bad = [s(1.4, app="ub1", domain="d1", continuum_node="edge-1")]
+        bad = [s(1.4, app="chain", domain="d1", continuum_node="edge-1")]
         self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=bad)))
 
     def test_missing_labels_fail(self):
-        self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=[s(0.9, app="ub1")])))
+        self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=[s(0.9, app="chain")])))
 
     def test_wrong_domain_fails(self):
-        bad = [s(0.9, app="ub1", domain="d2", continuum_node="edge-1")]
+        bad = [s(0.9, app="chain", domain="d2", continuum_node="edge-1")]
         self.assertIn(contract.FAIL, self.statuses(dict(GOOD, app_qos=bad)))
 
     def test_arrivals_required_by_reactive(self):

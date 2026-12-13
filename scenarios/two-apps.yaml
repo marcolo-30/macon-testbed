@@ -1,5 +1,5 @@
 # v0.8: two applications in one domain, managed by one agent (agent-d1).
-# ub1 (µBench chain-3) starts on edge-1, hello (container) on edge-2; both
+# chain (µBench chain-3) starts on edge-1, hello (container) on edge-2; both
 # saturate their edge and compete for fog-1. One migration at a time across apps.
 name: two-apps
 topology:
@@ -12,7 +12,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -28,7 +28,7 @@ agents:
   policy: reactive
   params: {return: rule}
   per_app:
-    ub1: {priority: 1}
+    chain: {priority: 1}
     hello: {priority: 2}
   cloud_agent: true
 arms: [none, reactive]

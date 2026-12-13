@@ -14,7 +14,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -24,7 +24,7 @@ agents:
   policy: reactive
   params: {return: rule}
   arm_params:
-    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+    proactive: {model: ml/models/tree-chain-h30.pkl, p_min: 0.7}
   cloud_agent: true
 arms: [none, cloud, reactive, proactive]
 seeds: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]

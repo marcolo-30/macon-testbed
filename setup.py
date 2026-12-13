@@ -18,6 +18,7 @@ class BuildWithResources(build_py):
         if getattr(self, "editable_mode", False):
             return
         dest = Path(self.build_lib) / "macon" / "_data"
+        shutil.rmtree(dest, ignore_errors=True)     # a reused build/ must not keep removed resources
         ignore = shutil.ignore_patterns(*_paths["EXCLUDE"])
         for rel in _paths["SHIPPED"]:
             src, out = HERE / rel, dest / rel

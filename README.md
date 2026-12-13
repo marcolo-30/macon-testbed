@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.10.1` (2026-12-13)
+**Current version:** `v0.10.2` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -27,6 +27,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.9.0` | Infrastructure in Python (no Terraform needed: `macon/infra/`, `macon/workloads.py`), `infra:` block with backends `k3d` (emulated) and `existing` (bring your own cluster), AWS module for users (`deploy/aws/`, validated offline only), architecture diagram, LICENSE (Apache-2.0) and CITATION.cff | Done |
 | `v0.10.0` | Packaging: `pip install macon-testbed` (TestPyPI; `macon doctor/init/stack/up/run/report/down`), `macon-agent` library usable on real clusters, multi-arch images on GHCR (`images: {source: registry}`, digests in `macon/images.lock.yaml`) | Done |
 | `v0.10.1` | Agent on SPADE 4.3.0 (upstream slixmpp): the agent image is multi-arch again (amd64 + arm64, e.g. Raspberry Pi); `macon run` fails a run, and stops the series, when an agent pod is missing, restarted or never logged in | Done |
+| `v0.10.2` | `macon selftest` (every prerequisite, the cluster, leftovers of earlier runs, node memory, the agent's tests, one smoke run; `--clean` fixes what it can); `macon suite` runs the paper's experiments for any application, resumes after a stop and checks each step against the expected pattern ([docs/paper-suite.md](docs/paper-suite.md), [docs/reference-results.md](docs/reference-results.md)); `macon up` / `run` refuse leftovers of other scenarios; the µBench example app `ub1` is now `chain` (model `tree-chain-h30`); the oncology app stays in the repo but is no longer in the package | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
@@ -143,6 +144,14 @@ Nodes are identified by labels, not by container names.
 - One load generator (k6 on the control plane).
 - The `existing` backend and the AWS module (`deploy/aws/`) have not been run on real infrastructure by the maintainers (unit tests and `terraform validate` only). On a real cluster the images come from a registry (`images.source: registry`, docs/scenario.md "Images"): the multi-arch GHCR images of `.github/workflows/images.yml`, pinned in `macon/images.lock.yaml` once published (until then the digests are empty and manifests fall back to tags with a warning).
 
+## Running the paper's experiments
+
+To reproduce the paper's experiments with your own application on another
+machine, follow [docs/paper-suite.md](docs/paper-suite.md) step by step: install
+from TestPyPI, `macon selftest`, describe your app, `macon suite run`. Every step
+is checked automatically. [docs/reference-results.md](docs/reference-results.md)
+shows the results of a first full run and what yours should look like.
+
 ## 1. Prerequisites
 
 You need all of the following **before** running any `make` target.
@@ -199,6 +208,9 @@ make up                  # ejabberd, otel-collector, prometheus, grafana + XMPP 
 make cluster-up          # k3d cluster (edge/fog/cloud), limits, latency, OTel agents (macon infra up)
 make apps-up            # v0.3 QoS app + agent ServiceAccount (needs the cluster)
 make verify             # end-to-end checks (35 for 7 nodes)
+
+python3 -m macon selftest --quick                 # is everything ready? PASS / WARN / FAIL (about 1 min)
+python3 -m macon selftest                         # ... plus one smoke run end to end (about 15 min)
 
 python3 -m macon up  scenarios/e2e-ubench.yaml    # µBench app + agents of a scenario (section 4)
 python3 -m macon run scenarios/e2e-ubench.yaml    # its arms x seeds -> results/
@@ -386,7 +398,7 @@ Checks on the cluster (one seed each; they validate the mechanisms, figures and 
 | Scenario | What it shows | No agent | Reactive |
 |---|---|---|---|
 | [`byoa-hello`](scenarios/byoa-hello.yaml) | an app declared only in YAML (`type: container`), the agent moves its migrable component | QoS 0.644 | **0.963** (1 migration) |
-| [`two-apps`](docs/results/two-apps/) | one agent, two apps competing for fog-1; one migration at a time, the second app goes elsewhere | ub1 0.495, hello 0.646 | **0.845, 0.757** |
+| [`two-apps`](docs/results/two-apps/) | one agent, two apps competing for fog-1; one migration at a time, the second app goes elsewhere | chain 0.495, hello 0.646 | **0.845, 0.757** |
 | [`hetero`](docs/results/hetero/) | nodes and links of one tier differ; `macon verify` checks them; the agent picks the 2-core edge-2 | QoS 0.389 | **0.934** (1 migration) |
 
 The two-apps test found a ping-pong (a component left a node again before its QoS window had renewed): the dwell time now counts from Ready on the target, and a component does not return within `revisit_s` (300 s) to a node it just left, except home. This also changes single-app decisions; the v0.7 numbers are reproduced at tag `v0.7.0`.
@@ -401,6 +413,9 @@ The two-apps test found a ping-pong (a component left a node again before its Qo
 | `port is already allocated` | Another process uses that port; stop it or edit the port mapping in `compose.yaml` |
 | No metrics from the cluster in Prometheus | Check `kubectl -n observability logs ds/otel-agent-edge-1`; pods reach the host through `host.k3d.internal:4317` |
 | Measured link latency far below the design, `make verify` latency FAIL | The netem rules were lost (Docker or host restart): `make netem-reapply` |
+| `macon up` / `macon run`: "leftovers of earlier runs or other scenarios" | Apps or agents of another scenario (or the legacy `make apps-up` app) still hold CPU and memory on the nodes: `macon up <scenario> --yes` or `macon selftest --clean` removes them |
+| `macon up`: `rollout failed: timed out waiting for the condition` | A node is out of memory, usually because of leftovers: `macon selftest --quick` shows them and the node memory |
+| Before a long experiment | `scripts/selftest.sh` (or `macon selftest`): prerequisites, management plane, cluster and netem, leftovers, node memory, the agent's tests in its image, and one smoke run; each FAIL says what to run |
 | `macon report` drops a seed ("testbed stalled") | The host slept or froze during that run (e.g. a laptop on battery): disable sleep during long experiments and run that seed again |
 | ejabberd unhealthy | `docker compose logs ejabberd`; the XMPP domain in `management/ejabberd/ejabberd.yml` must match `XMPP_DOMAIN` |
 

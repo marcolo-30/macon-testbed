@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import yaml
 
 import macon
-from macon import health, infra, plugins, topology
+from macon import health, infra, leftovers, plugins, topology
 from macon import kube as kube_mod
 from macon.kube import Kube, docs_of
 from macon import paths
@@ -85,9 +85,19 @@ def _deployments(docs):
     return [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs if d.get("kind") == "Deployment"]
 
 
+def app_labels(app, scenario):
+    return {"macon/scenario": scenario["name"], "macon/app": app["name"], "macon/domain": app["domain"]}
+
+
 def app_docs(app, scenario, log=print):
+    """The app's objects; its Namespace carries the macon/* labels (macon/leftovers.py
+    tells the apps of other scenarios by them, so every apply must keep them)."""
     mod = plugins.app_module(app["type"], log)
-    return mod, (docs_of(mod.render(app, scenario)) if mod else [])
+    docs = docs_of(mod.render(app, scenario)) if mod else []
+    for d in docs:
+        if d.get("kind") == "Namespace":
+            d["metadata"].setdefault("labels", {}).update(app_labels(app, scenario))
+    return mod, docs
 
 
 def apps_up(scenario, kube, build=False, log=print):
@@ -104,8 +114,7 @@ def apps_up(scenario, kube, build=False, log=print):
             if not kube.dry_run:
                 # build_app(app, scenario): plug-ins whose images depend on the app (container)
                 mod.build_app(app, scenario) if hasattr(mod, "build_app") else _build(mod, scenario)
-        kube.ensure_namespace(app["namespace"], {"macon/scenario": scenario["name"], "macon/app": app["name"],
-                                                 "macon/domain": app["domain"]})
+        kube.ensure_namespace(app["namespace"], app_labels(app, scenario))
         kube.apply(docs)
         for ns, name in _deployments(docs):
             kube.rollout_status(ns or app["namespace"], name)
@@ -187,6 +196,8 @@ def _kube(scenario, dry_run, log):
 def up(scenario, yes=False, dry_run=False, build=True, arm=None, log=print):
     kube = _kube(scenario, dry_run, log)
     cluster_step(scenario, kube, yes=yes, log=log)
+    if kube.reachable():
+        leftovers.handle(scenario, kube, yes=yes, log=log)
     apps_up(scenario, kube, build=build, log=log)
     arm = arm or next((a for a in scenario["arms"] if a not in ("none", "cloud")), "none")
     agents_up(scenario, kube, arm, f"{scenario['name']}-up", build=build, log=log)
@@ -402,13 +413,35 @@ def host_health(manifest, log=print, prometheus_url=None):
     return h
 
 
-def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print):
+def finished(outdir):
+    """The run in outdir completed (ok, or a load failure that `macon report` judges)."""
+    try:
+        with open(os.path.join(outdir, "manifest.json"), encoding="utf-8") as f:
+            return json.load(f).get("status") in ("ok", "load-failed")
+    except (OSError, ValueError):
+        return False
+
+
+def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=print, resume=False):
+    """Every arm x seed. resume=True (macon suite, --resume): skip the runs that finished,
+    and move an interrupted one aside (<dir>.interrupted-<time>) to run it again."""
     kube = _kube(scenario, dry_run, log)
     runs = [(arm, seed, os.path.join(results_dir(), run_id(scenario, arm, seed)))
             for arm, seed in run_order(scenario["arms"], scenario["seeds"])]
+    if resume:
+        done = [d for _, _, d in runs if finished(d)]
+        if done:
+            log(f"=== resume: {len(done)} of {len(runs)} run(s) already finished, skipped")
+        for _, _, d in runs:
+            if os.path.exists(d) and not finished(d) and not dry_run:
+                aside = f"{d}.interrupted-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+                log(f"    {os.path.basename(d)} did not finish: moved to {os.path.basename(aside)}, run again")
+                os.rename(d, aside)
+        runs = [r for r in runs if r[2] not in done]
     taken = [d for _, _, d in runs if os.path.exists(d)]
     if taken:
-        raise RuntimeError(f"results already exist (choose another scenario name or move them): {', '.join(taken)}")
+        raise RuntimeError(f"results already exist (choose another scenario name or move them, or --resume): "
+                           f"{', '.join(taken)}")
     if _git()["dirty"] and not allow_dirty and not dry_run:
         raise RuntimeError("uncommitted changes: commit them, or --allow-dirty for a test run (the manifest records it)")
     if not kube.reachable():
@@ -416,6 +449,11 @@ def run(scenario, dry_run=False, allow_dirty=False, post_s=60, settle_s=30, log=
     diffs = topology.live_diff(scenario, kube.live_nodes())
     if diffs:
         raise RuntimeError("the live cluster differs from the scenario (`macon up` first): " + "; ".join(diffs))
+    left = [i for i in leftovers.find(scenario, kube) if i["removable"]]
+    if left:
+        raise RuntimeError("leftovers of earlier runs or other scenarios would compete with the runs for "
+                           "CPU and memory (`macon up --yes` removes them): "
+                           + "; ".join(leftovers.describe(i) for i in left))
     log(f"=== {scenario['name']}: {len(runs)} run(s) = arms {scenario['arms']} x seeds {scenario['seeds']}")
     results = []
     for i, (arm, seed, outdir) in enumerate(runs, 1):

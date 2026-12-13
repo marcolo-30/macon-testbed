@@ -9,9 +9,14 @@ graft tools/netprobe
 graft apps
 graft agent
 graft ml/models
+include ml/build_dataset.py ml/train_tree.py ml/requirements.txt
 graft management
 graft scenarios
 prune macon/tests
 prune agent/tests
+prune apps/onco-pipeline
+exclude k8s/apps/onco-pipeline.yaml k8s/apps/hosp-*.yaml k8s/apps/macon-agent-rbac-hosp-*.yaml
+exclude agent/*onco*.conf
+exclude management/grafana/dashboards/continuum-onco.json
 global-exclude __pycache__ *.pyc *.pyo
 exclude agent/policy.conf agent/policy-a.conf agent/policy-b.conf agent/policy-cloud.conf

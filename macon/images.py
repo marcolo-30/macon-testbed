@@ -10,7 +10,7 @@ One place decides, per scenario, how an image reaches the cluster:
                             macon/images.lock.yaml (or <repository>:<tag> with a warning
                             while the digest is empty) and imagePullPolicy IfNotPresent.
 
-The built-in images (agent, netprobe, qos-app, ubench, hello, onco-pipeline) are
+The built-in images (agent, netprobe, qos-app, ubench, hello) are
 listed in macon/images.lock.yaml, which .github/workflows/images.yml publishes to
 GHCR. `type: container` components with `build:` are pushed by the user with
 `macon images push <scenario> --registry <prefix>`, which writes their digests to

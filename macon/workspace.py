@@ -28,7 +28,7 @@ from macon import paths
 PROJECT = "macon"
 # Example scenarios copied into a new workspace (the rest stay in the package: shipped
 # examples are found by `macon.paths.find` anyway).
-SCENARIOS = ("example.yaml", "smoke.yaml", "current-7.yaml", "byoa-hello.yaml", "hetero.yaml",
+SCENARIOS = ("example.yaml", "smoke.yaml", "selftest.yaml", "current-7.yaml", "byoa-hello.yaml", "hetero.yaml",
              "two-apps.yaml", "edge-fog-only.yaml", "uneven.yaml", "one-domain-two-fogs.yaml",
              "e2e-ubench.yaml")
 GITIGNORE = ".env\nresults/*\n!results/.gitkeep\ninfra/.generated/\nworkloads/.generated/\n"

@@ -38,7 +38,7 @@ def stub_agent(components=None, placement=None):
                       "tiers": ["edge", "fog", "cloud"], "peers": ["gateway", "store"]},
             "store": {"deployment": "store"}},
         placement=dict(placement or {"gateway": "edge-1", "logic": "edge-1", "store": "fog-1"}),
-        knowledge={}, cnp=None, migration_in_flight=False, namespace="app-ub1", app_name="ub1",
+        knowledge={}, cnp=None, migration_in_flight=False, namespace="app-chain", app_name="chain",
         policies_dir=os.path.join(AGENT_DIR, "policies"), label_keys={},
         home={}, arrived={}, last_seen={}, last_cfp={}, policy_name="test")
     a.primary = "logic"
@@ -98,10 +98,10 @@ class AgentSide(unittest.TestCase):
     def test_fill_placeholders(self):
         a = stub_agent()
         q = a.fill('max_over_time((sum(rate(app_arrivals_total{app="{app}"}[30s])) * {cpu_s})[5m:15s])')
-        self.assertEqual(q["query"], 'max_over_time((sum(rate(app_arrivals_total{app="ub1"}[30s])) * 0.03)[5m:15s])')
+        self.assertEqual(q["query"], 'max_over_time((sum(rate(app_arrivals_total{app="chain"}[30s])) * 0.03)[5m:15s])')
         self.assertEqual(q["type"], "scalar")
         q = a.fill({"query": '{k8s_namespace_name="{namespace}"} {component}', "type": "per_node"})
-        self.assertEqual(q["query"], '{k8s_namespace_name="app-ub1"} logic')
+        self.assertEqual(q["query"], '{k8s_namespace_name="app-chain"} logic')
 
     def test_choose_component_by_priority(self):
         comps = {"a": {"migrable": True, "priority": 2}, "b": {"migrable": True, "priority": 1}, "c": {}}
@@ -135,7 +135,7 @@ class AgentSide(unittest.TestCase):
         p = load("reactive", a)
         metrics = {**a.own_metrics(), **{n: a.fill(q) for n, q in p.get_required_metrics().items()}}
         self.assertIn("node_cpu_cores", metrics)
-        self.assertIn('app="ub1"', metrics["app_qos"]["query"])
+        self.assertIn('app="chain"', metrics["app_qos"]["query"])
         self.assertNotIn("{", metrics["demand_cores"]["query"].replace("{app=", ""))
 
 

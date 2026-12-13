@@ -57,7 +57,7 @@ class Lock(unittest.TestCase):
 
     def test_repo_lock_is_valid_and_digests_empty_until_published(self):
         lock = images.load_lock()
-        self.assertEqual(set(lock), {"agent", "netprobe", "qos-app", "ubench", "hello", "onco-pipeline"})
+        self.assertEqual(set(lock), {"agent", "netprobe", "qos-app", "ubench", "hello"})
         for name, e in lock.items():
             self.assertEqual(e["repository"], f"ghcr.io/marcolo-30/macon-{name}")
             self.assertTrue((images.REPO / e["context"]).is_dir(), name)

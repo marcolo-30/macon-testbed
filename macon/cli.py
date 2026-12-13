@@ -142,7 +142,7 @@ def cmd_down(sc, args):
 
 def cmd_run(sc, args):
     results = runner.run(sc, dry_run=args.dry_run, allow_dirty=args.allow_dirty,
-                         post_s=args.post_s, settle_s=args.settle_s)
+                         post_s=args.post_s, settle_s=args.settle_s, resume=args.resume)
     return 0 if all(r["status"] == "ok" for r in results) else 1
 
 
@@ -172,6 +172,25 @@ def cmd_validate(sc, args):
 def cmd_doctor(args):
     from macon import doctor
     return doctor.main()
+
+
+def cmd_suite(args):
+    from macon import suite
+    try:
+        if args.action == "init":
+            dest = suite.copy_template(args.file or "paper-suite.yaml")
+            print(f"wrote {dest}: edit its app block, then `macon suite plan {dest}` (docs/paper-suite.md)")
+            return 0
+        return suite.main(args.action, args.file or "paper-suite.yaml", yes=args.yes,
+                          skip_selftest=args.skip_selftest)
+    except (suite.SuiteError, ScenarioError) as e:
+        print(f"invalid suite: {e}", file=sys.stderr)
+        return 2
+
+
+def cmd_selftest(args):
+    from macon import selftest
+    return selftest.main(args.scenario, quick=args.quick, clean=args.clean, yes=args.yes, keep=args.keep)
 
 
 def cmd_init(args):
@@ -208,7 +227,7 @@ def cmd_stack(args):
 
 
 # Commands that take no scenario: fn(args)
-NO_SCENARIO = ("doctor", "init", "stack")
+NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite")
 
 
 def parser():
@@ -218,6 +237,25 @@ def parser():
 
     s = sub.add_parser("doctor", help="check the prerequisites (PASS / WARN / FAIL; exit 1 on FAIL)")
     s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("selftest", help="check everything a run needs, clean leftovers, then one smoke run "
+                                        "(PASS / WARN / FAIL; exit 1 on FAIL)")
+    s.add_argument("scenario", nargs="?", help="scenario YAML file (default: scenarios/selftest.yaml)")
+    s.add_argument("--quick", action="store_true", help="the checks only, no smoke run (about 1 min)")
+    s.add_argument("--clean", action="store_true", help="fix what it can: bring the cluster to the scenario, remove leftovers "
+                                                         "of earlier runs (asks first)")
+    s.add_argument("--yes", action="store_true", help="with --clean: do not ask")
+    s.add_argument("--keep", action="store_true", help="keep the smoke run's apps deployed afterwards")
+    s.set_defaults(fn=cmd_selftest)
+    s = sub.add_parser("suite", help="the paper's experiments for one application, step by step, with checks "
+                                     "(docs/paper-suite.md)")
+    s.add_argument("action", choices=("init", "plan", "run", "status", "check", "figures"),
+                   help="init: copy the template; plan: steps, runs, hours; run: everything (resumes); "
+                        "status: progress; check: re-check finished steps; figures: PNGs of finished steps")
+    s.add_argument("file", nargs="?", help="suite file (default: paper-suite.yaml)")
+    s.add_argument("--yes", action="store_true", help="run: let it change the cluster between steps and "
+                                                      "remove leftovers")
+    s.add_argument("--skip-selftest", action="store_true", help="run: do not run the self-test first")
+    s.set_defaults(fn=cmd_suite)
     s = sub.add_parser("init", help="create a workspace: compose.yaml, .env (new secrets), management/, scenarios/")
     s.add_argument("dir", nargs="?", default=".", help="directory (default: the current one); never overwrites")
     s.set_defaults(fn=cmd_init)
@@ -259,6 +297,8 @@ def parser():
     s = add("run", cmd_run, "every arm x seed -> results/<scenario>-<arm>-s<seed>/")
     s.add_argument("--dry-run", action="store_true", help="print the steps, write no results")
     s.add_argument("--allow-dirty", action="store_true", help="run with uncommitted changes")
+    s.add_argument("--resume", action="store_true", help="skip the runs that already finished "
+                                                          "(an interrupted one is moved aside and run again)")
     s.add_argument("--post-s", type=int, default=60, help="recovery time after the load (s)")
     s.add_argument("--settle-s", type=int, default=30, help="idle time after resetting the apps (s)")
     s = sub.add_parser("infra", help="the cluster alone: up | down | plan | status | netem | topology "

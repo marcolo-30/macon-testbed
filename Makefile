@@ -211,7 +211,7 @@ compare:       ## Paired comparison of two experiments (same seeds) -> results/c
 
 ##@ Proactive policy (v0.7): breach predictor (per application: name the runs, metrics and component)
 ML_H ?= 30
-ml-dataset:    ## Dataset from saved runs -> results/ml/<ML_NAME>.csv: make ml-dataset ML_NAME=ub1-h30 ML_RUNS='e2e-ubench-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=logic [ML_H=30]
+ml-dataset:    ## Dataset from saved runs -> results/ml/<ML_NAME>.csv: make ml-dataset ML_NAME=chain-h30 ML_RUNS='e2e-ubench-none-s*' ML_METRICS=<metrics conf> ML_COMPONENT=logic [ML_H=30]
 	@[ -n "$(ML_NAME)" ] && [ -n "$(ML_RUNS)" ] && [ -n "$(ML_METRICS)" ] && [ -n "$(ML_COMPONENT)" ] || { echo "set ML_NAME, ML_RUNS, ML_METRICS and ML_COMPONENT"; exit 1; }
 	@python3 ml/build_dataset.py --results results --runs '$(ML_RUNS)' --metrics $(ML_METRICS) --component $(ML_COMPONENT) --horizon $(ML_H) --name $(ML_NAME)
 

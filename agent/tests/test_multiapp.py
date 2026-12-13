@@ -420,13 +420,13 @@ class OneApp(unittest.TestCase):
     """Without apps.conf: app.conf + metrics.conf + APP_NAMESPACE, as in v0.7."""
 
     def test_single_layout(self):
-        conf = app_conf("ub1")
+        conf = app_conf("chain")
         h = Harness({"app.conf": conf, "metrics.conf": {}},
-                    env={"APP_NAMESPACE": "app-ub1", "OFFER_NODES": "edge-1,edge-2,fog-1"},
+                    env={"APP_NAMESPACE": "app-chain", "OFFER_NODES": "edge-1,edge-2,fog-1"},
                     policy={"policy": "reactive", "params": {"min_dwell_s": 0}})
         self.addCleanup(h.stop)
-        h.world.place("ub1", "app-ub1", conf, {"*": "edge-1"})
-        h.world.apps["ub1"].update(qos=0.5, demand=1.4, own={"logic": 1.0, "gateway": 0.0})
+        h.world.place("chain", "app-chain", conf, {"*": "edge-1"})
+        h.world.apps["chain"].update(qos=0.5, demand=1.4, own={"logic": 1.0, "gateway": 0.0})
 
         async def go():
             a = await h.start()
@@ -435,7 +435,7 @@ class OneApp(unittest.TestCase):
         a = arun(go())
         self.assertEqual(len(a.apps), 1)
         app = a.apps[0]
-        self.assertEqual((app.app_name, app.namespace), ("ub1", "app-ub1"))
+        self.assertEqual((app.app_name, app.namespace), ("chain", "app-chain"))
         self.assertIs(a.placement, app.placement)
         self.assertIs(a.knowledge, app.knowledge)
         self.assertIs(a.policy, app.policy)
@@ -443,10 +443,10 @@ class OneApp(unittest.TestCase):
         self.assertEqual(app.cnp_key("logic"), "logic")                 # CFPs as in v0.7
         self.assertEqual(app.cnp_request("logic")["component"], "logic")
         self.assertEqual(a.committed_cores("fog-1"), 0.0)               # v0.7 offer accounting
-        self.assertEqual(h.agent.actuator.moves, [("app-ub1", "logic", "fog-1")])
+        self.assertEqual(h.agent.actuator.moves, [("app-chain", "logic", "fog-1")])
         self.assertEqual(h.kinds("migration_deferred"), [])
         started = h.kinds("agent_started")[0]
-        self.assertEqual((started["primary"], started["namespace"]), ("logic", "app-ub1"))
+        self.assertEqual((started["primary"], started["namespace"]), ("logic", "app-chain"))
         self.assertEqual(sorted(started["components"]), ["gateway", "logic"])
         self.assertIn("[Monitor] node=", h.out.getvalue())
 

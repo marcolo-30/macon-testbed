@@ -42,6 +42,9 @@ SHIPPED = (
     "apps",
     "agent",
     "ml/models",
+    "ml/build_dataset.py",          # `macon suite` trains the breach predictor of the user's app
+    "ml/train_tree.py",
+    "ml/requirements.txt",
     # templates of `macon init` (the workspace)
     "compose.yaml",
     ".env.example",
@@ -51,7 +54,10 @@ SHIPPED = (
 # Never shipped: caches, local agent confs written per run, the agent's tests,
 # and the development-only dashboard scenarios.
 EXCLUDE = ("__pycache__", "*.pyc", "tests", "policy.conf", "policy-a.conf", "policy-b.conf",
-           "policy-cloud.conf", "dash-check*.yaml", ".venv", "venv", "*.egg-info")
+           "policy-cloud.conf", "dash-check*.yaml",
+           # the oncology pipeline (v0.5-v0.6, docker compose) stays in the repo, not in the package
+           "onco-pipeline", "onco-pipeline.yaml", "hosp-*.yaml", "macon-agent-rbac-hosp-*.yaml", "*onco*.conf",
+           "continuum-onco.json", ".venv", "venv", "*.egg-info")
 
 
 def data_dir():

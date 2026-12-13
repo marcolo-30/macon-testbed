@@ -51,7 +51,7 @@ The application the agent manages: its components and which of them may move.
 `macon` writes it from the app plug-in (`agent_conf`); e.g. for µBench `chain-3`:
 
 ```json
-{"name": "ub1", "namespace": "app-ub1",
+{"name": "chain", "namespace": "app-chain",
  "components": {
    "gateway": {"deployment": "gateway", "selector": "...", "migrable": false, "peers": ["logic"], "cpu_s": 0.003},
    "logic":   {"deployment": "logic", "selector": "...", "migrable": true, "priority": 1,

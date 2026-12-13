@@ -11,7 +11,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml

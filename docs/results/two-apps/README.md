@@ -1,5 +1,7 @@
 # two-apps: two applications, one agent (v0.8)
 
+(The µBench app is now called `chain`; in this run it was still called `ub1`.)
+
 Scenario [`scenarios/two-apps.yaml`](../../../scenarios/two-apps.yaml), seed 1: `ub1`
 (µBench chain-3) starts on edge-1 and `hello` (a `container` app, `apps/examples/hello`)
 on edge-2, both in domain d1, so one agent (`agent-d1`) manages both

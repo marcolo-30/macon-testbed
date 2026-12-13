@@ -379,7 +379,7 @@ Add one app to your file:
 
 ```yaml
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -396,7 +396,7 @@ python3 -m macon topology scenarios/my-first.yaml
 
 ```
 apps:
-  ub1 (ubench) domain d1, namespace app-ub1, qos graded, load ramp-burst x1.0
+  chain (ubench) domain d1, namespace app-chain, qos graded, load ramp-burst x1.0
 ```
 
 Several apps are fine (`scenarios/two-apps.yaml` runs two apps in one domain).
@@ -419,9 +419,9 @@ agents:
   policy: reactive
   params: {return: rule}
   arm_params:
-    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+    proactive: {model: ml/models/tree-chain-h30.pkl, p_min: 0.7}
   per_app:
-    ub1: {priority: 1, params: {qos_min: 0.85}}
+    chain: {priority: 1, params: {qos_min: 0.85}}
   env: {COOLDOWN_S: "30"}
   cloud_agent: true
 ```
@@ -498,7 +498,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -660,7 +660,7 @@ It has the `reactive` parameters plus:
 | `rearm_p` | `0.3` | after an alarm, the next one needs P to fall below this first (or the component to change node): one move per alarm |
 
 **A model belongs to one application.** The bundled
-`ml/models/tree-ub1-h30.pkl` was trained on µBench `chain-3` (app `ub1`, graded
+`ml/models/tree-chain-h30.pkl` was trained on µBench `chain-3` (app `chain`, graded
 QoS, `ramp-burst` load, seeds 1-10 of `scenarios/ub-data.yaml`, starting on a
 1-CPU edge). Use it only for that app. For another app, train your own model
 (details in [ml/README.md](../../ml/README.md)):
@@ -746,7 +746,7 @@ Create `scenarios/bigger-fog.yaml`:
 
 ```yaml
 # Reactive vs proactive with a bigger fog-1 (4 cpu), 5 seeds.
-# Same app, QoS and load as ub-4arms, so the bundled model tree-ub1-h30 applies.
+# Same app, QoS and load as ub-4arms, so the bundled model tree-chain-h30 applies.
 name: bigger-fog
 topology:
   fogs:
@@ -760,7 +760,7 @@ domains:
   d1: {fogs: [fog-1]}
   d2: {fogs: [fog-2]}
 apps:
-  - name: ub1
+  - name: chain
     type: ubench
     domain: d1
     spec: apps/ubench/examples/chain-3.yaml
@@ -770,7 +770,7 @@ agents:
   policy: reactive
   params: {return: rule}
   arm_params:
-    proactive: {model: ml/models/tree-ub1-h30.pkl, p_min: 0.7}
+    proactive: {model: ml/models/tree-chain-h30.pkl, p_min: 0.7}
   cloud_agent: true
 arms: [none, reactive, proactive]
 seeds: [21, 22, 23, 24, 25]
@@ -835,7 +835,7 @@ for each pair of arms, the paired Wilcoxon test. With 5 seeds, treat the result
 as a first look; 10 seeds give a firmer answer.
 
 > **If it fails**
-> - `policy model ml/models/tree-ub1-h30.pkl not found`: the path is relative to
+> - `policy model ml/models/tree-chain-h30.pkl not found`: the path is relative to
 >   the repo root; check it with `ls ml/models/`.
 > - `profile 'gateway' has 4 cpus on fog-1 ...`: you removed `profile:
 >   gateway-xl`; put it back.

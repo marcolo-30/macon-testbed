@@ -16,8 +16,18 @@ REPO = Path(__file__).resolve().parents[2]
 class FakeKube:
     dry_run = False
 
-    def __init__(self, live):
+    def __init__(self, live, cluster=None):
         self.calls, self.live = [], live
+        self.cluster = cluster or {}          # kubectl get <what> -> items (macon/leftovers.py)
+
+    def run(self, args, input=None, check=True, capture=True):
+        items = self.cluster.get(args[1], []) if args[:1] == ["get"] else []
+        if args[:1] == ["delete"]:
+            self.calls.append(("delete", args[1], args[2]))
+        return types.SimpleNamespace(returncode=0, stdout=json.dumps({"items": items}), stderr="")
+
+    def delete_namespace(self, ns):
+        self.calls.append(("delete", "Namespace", ns))
 
     def reachable(self):
         return True
@@ -130,6 +140,20 @@ class RunLoop(unittest.TestCase):
             # refuses to overwrite results
             with self.assertRaisesRegex(RuntimeError, "already exist"):
                 runner.run(sc, post_s=0, settle_s=0, log=lambda *a: None)
+
+    def test_refuses_to_run_next_to_leftovers(self):
+        sc = scenario.load(REPO / "scenarios" / "example.yaml")
+        live = {f"k3d-continuum-agent-{i}": {"name": n["name"], "tier": n["tier"], "parent": n["parent"] or ""}
+                for i, n in enumerate(sc["nodes"])}
+        other = {"metadata": {"name": "app-chain", "labels": {"macon/scenario": "cnp-ablation"}}}
+        kube = FakeKube(live, {"namespaces": [other]})
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"MACON_RESULTS_DIR": tmp}), \
+                mock.patch.object(runner, "Kube", lambda dry_run, log: kube), \
+                mock.patch.object(runner, "_git", lambda: {"sha": "abc", "dirty": False}):
+            with self.assertRaisesRegex(RuntimeError, "app-chain: app of scenario cnp-ablation"):
+                runner.run(sc, post_s=0, settle_s=0, log=lambda *a: None)
+            self.assertEqual(os.listdir(tmp), [])      # nothing ran
 
     def test_failed_agents_stop_the_series(self):
         sc = scenario.load(REPO / "scenarios" / "example.yaml")
