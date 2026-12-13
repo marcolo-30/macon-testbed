@@ -8,7 +8,7 @@ import re
 
 import yaml
 
-from macon import topology
+from macon import images as images_mod, topology
 from macon.infra import defaults as infra_defaults
 
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
@@ -388,11 +388,15 @@ def _infra(raw, repo):
 
 def resolve(raw, path, repo=topology.REPO):
     """Validate a parsed scenario (dict) and return the resolved plain-dict form."""
-    _keys(raw, "scenario", ("name", "topology", "infra", "domains", "apps", "agents", "arms", "seeds"),
+    _keys(raw, "scenario", ("name", "topology", "infra", "images", "domains", "apps", "agents", "arms", "seeds"),
           required=("name", "topology"))
     name = _name(raw["name"], "name", max_len=40)
     fogs, clouds, budget, design, node_over = _topology(raw["topology"])
     infra = _infra(raw.get("infra"), repo)
+    try:
+        images = images_mod.resolve_block(raw.get("images"), infra["backend"])
+    except images_mod.ImagesError as e:
+        _fail(str(e))
     nodes = _nodes(fogs, clouds)
     _apply_node_values(nodes, design, node_over)
 
@@ -440,6 +444,7 @@ def resolve(raw, path, repo=topology.REPO):
         "name": name,
         "topology": dict({"ram_budget_mb": budget}, **design),
         "infra": infra,
+        "images": images,
         "nodes": nodes,
         "domains": domains,
         "clouds": [n["name"] for n in nodes if n["tier"] == "cloud"],

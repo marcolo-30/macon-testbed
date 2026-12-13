@@ -172,8 +172,9 @@ bring a component back home when the load drops (the `return` parameter).
 In this repo: `agent/README.md`, "Included" policies.
 
 **Image (container image)**
-The packaged file a container is started from. Local images are built and
-then copied into the cluster with `k3d image import`.
+The packaged file a container is started from. On the emulator, local images
+are built and then copied into the cluster with `k3d image import`; real
+clusters pull them from a registry, pinned by digest (`macon images list`).
 In this repo: for example `macon-agent:dev`, `hello:dev`.
 
 **Infra backend**

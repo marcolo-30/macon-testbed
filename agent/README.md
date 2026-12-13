@@ -229,7 +229,7 @@ section 3) as Kubernetes objects in the namespace `macon-agents`:
 
 | Object | Per | Content |
 |---|---|---|
-| Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`) |
+| Deployment `agent-<domain>` | domain | 1 replica, `Recreate`, pinned to the domain's first fog, image `macon-agent:dev` (built from `agent/`, `k3d image import`), or with `images.source: registry` `ghcr.io/marcolo-30/macon-agent@<digest>` (`macon/images.py`) |
 | Deployment `agent-<cloud>` | cloud (`cloud_agent: true`) | monitor-only (no components, passive), on its cloud node |
 | ConfigMap `agent-<x>-conf` | agent | `app.conf`, `metrics.conf` (from the app plug-in plus node CPU / link RTT), `policy.conf` and the policy's model if any, mounted at `/config` (hot reload still works); a domain with several apps: `apps.conf` plus `app-<app>.conf` / `metrics-<app>.conf` per app (`APPS_CONF=apps.conf`) |
 | ServiceAccount `agent-<x>` | agent | in-cluster auth (no kubeconfig) |
@@ -246,7 +246,7 @@ read-only root filesystem; requests 50m CPU / 128 Mi, limit 512 Mi.
 
 ```bash
 python3 -m macon.agents render  scenario.json reactive run1   # Secret values redacted
-python3 -m macon.agents build   [image]                        # docker build + k3d image import
+python3 -m macon.agents build   [image]                        # docker build + k3d image import (local source)
 python3 -m macon.agents deploy  scenario.json reactive run1    # register XMPP, apply, wait
 python3 -m macon.agents collect scenario.json run1 results/run1  # agent-<x>/events.jsonl + agent.log
 python3 -m macon.agents delete  scenario.json                  # objects + XMPP accounts

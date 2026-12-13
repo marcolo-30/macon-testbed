@@ -27,6 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from macon import images
 from macon.topology import REPO
 
 CLUSTER = "continuum"
@@ -89,8 +90,8 @@ class Workloads:
 
     def commands(self, step):
         if step == "image":
-            return [["docker", "build", "-t", self.image, str(APP_DIR)],
-                    ["k3d", "image", "import", self.image, "-c", self.cluster]]
+            # the local source of macon/images.py (this layer is emulator-only)
+            return images.build_commands(self.image, str(APP_DIR.relative_to(REPO)), self.cluster)
         if step == "app":
             return [self.kubectl("apply", "-f", str(APP_MANIFEST)),
                     self.kubectl("-n", APP_NS, "rollout", "restart", f"deploy/{APP_DEPLOY}"),

@@ -3,6 +3,7 @@
 cluster (only if the topology differs, and only with --yes) -> apps -> agents.
 Apps and agents come from plug-ins (macon/plugins.py); missing ones are skipped.
 """
+import inspect
 import json
 import os
 import shutil
@@ -69,6 +70,16 @@ def cluster_step(scenario, kube, yes=False, log=print):
 
 # --- apps --------------------------------------------------------------------
 
+def _build(mod, scenario):
+    """mod.build(scenario=...) when the plug-in takes it (macon/images.py decides local
+    build + import or registry), else the older mod.build()."""
+    try:
+        params = inspect.signature(mod.build).parameters
+    except (TypeError, ValueError):
+        params = {}
+    return mod.build(scenario=scenario) if "scenario" in params else mod.build()
+
+
 def _deployments(docs):
     return [(d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs if d.get("kind") == "Deployment"]
 
@@ -91,7 +102,7 @@ def apps_up(scenario, kube, build=False, log=print):
             log("    build")
             if not kube.dry_run:
                 # build_app(app, scenario): plug-ins whose images depend on the app (container)
-                mod.build_app(app, scenario) if hasattr(mod, "build_app") else mod.build()
+                mod.build_app(app, scenario) if hasattr(mod, "build_app") else _build(mod, scenario)
         kube.ensure_namespace(app["namespace"], {"macon/scenario": scenario["name"], "macon/app": app["name"],
                                                  "macon/domain": app["domain"]})
         kube.apply(docs)
@@ -148,7 +159,7 @@ def agents_up(scenario, kube, arm, run, build=False, log=print):
     if build and hasattr(mod, "build"):
         log("    build")
         if not kube.dry_run:
-            mod.build()
+            _build(mod, scenario)
     docs = docs_of(mod.render(scenario, arm, run))
     kube.apply(docs)
     for ns, name in _deployments(docs):

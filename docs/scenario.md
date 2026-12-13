@@ -124,6 +124,7 @@ Unknown keys and bad types fail like every other scenario error.
  "infra": {"backend": "k3d", "cluster_name": "continuum", "docker_network": "macon_default",
            "kubeconfig": "<repo>/infra/.generated/kubeconfig-continuum.yaml",
            "collector": "host.k3d.internal:4317", "prometheus_url": "http://localhost:9090"},
+ "images": {"source": "local"},                   # or {"source": "registry", "registry": "ghcr.io/..."}
  "domains": {"d1": {"fogs": ["fog-1"], "nodes": ["fog-1", "edge-1", "edge-2"]}, ...},
  "clouds": ["cloud-1"],
  "apps": [{"name", "type", "domain", "namespace": "app-<name>", "spec", "qos", "load", "params": {}}],
@@ -166,9 +167,9 @@ that), stops on a tier or parent mismatch, then applies the measurement layer wi
 the given `collector`. The agents reach the management plane at the host part of
 `collector` (XMPP 5222, Prometheus 9090, OTLP 4317), and the OTel attribute
 `continuum.type` is `real` instead of `sim`. Run `macon` on the management machine:
-the XMPP accounts are registered with `docker exec` on ejabberd. Images are still
-loaded with `k3d image import`, so on a real cluster they must come from a registry
-(not automated yet; `deploy/aws/` outputs one).
+the XMPP accounts are registered with `docker exec` on ejabberd. Images come from
+a registry (`images.source: registry`, the default for this backend; see "Images"
+below).
 
 The resolved scenario always carries `infra` with every default filled, plus
 `kubeconfig` for k3d (`infra/.generated/kubeconfig-<cluster_name>.yaml`).
@@ -182,7 +183,7 @@ local-path-provisioner pinned to it) and one agent per node in worker order
 CPU / memory limits with `docker update` on the node containers, tc netem per
 link inside each node's network namespace (prio qdisc, one band per peer, delay
 `rtt_ms / 2` per direction, jitter, loss, rate), the `netprobe:dev` image built
-and imported, and the measurement layer. It is incremental: `plan` compares the
+and imported (with `images.source: local`, the default), and the measurement layer. It is incremental: `plan` compares the
 scenario with the live cluster (k3d containers, node labels, `docker inspect`
 limits, `tc` rules, `kubectl diff` of the measurement layer) and with
 `infra/.generated/state-<cluster_name>.json` (last apply: cluster id, netprobe
@@ -224,6 +225,60 @@ workers: tier, parent, cpus, memory_mb), so the node counts, parents, container
 limits and the measured link latency are checked against the scenario's own
 values (`--dry-run` prints them). Without those variables `make verify` keeps
 its built-in defaults (the `macon/infra/defaults.py` values).
+
+### Images
+
+Where the container images come from is decided in one place, `macon/images.py`,
+from the optional `images:` block:
+
+```yaml
+images:
+  source: registry          # local (default for backend k3d) | registry (default for existing)
+  registry: ghcr.io/you     # only with registry; default: the prefix of macon/images.lock.yaml
+```
+
+| | `source: local` | `source: registry` |
+|---|---|---|
+| Built-in images (agent, netprobe, qos-app, ubench) | `docker build` + `k3d image import` of the local tag (`macon-agent:dev`, `netprobe:dev`, ...), `imagePullPolicy: Never` (agent: `IfNotPresent`) | nothing built; `<registry>/macon-<name>@<digest>` from `macon/images.lock.yaml`, `imagePullPolicy: IfNotPresent` |
+| `type: container`, component with `image:` only | used as given | used as given |
+| `type: container`, component with `build:` | build + import of the local tag | `<repository>@<digest>` from `<spec>.lock.yaml` next to the app spec (written by `macon images push`) |
+
+`local` needs backend k3d. With `registry`, a lock entry whose digest is still
+empty falls back to `<repository>:<tag>` (`:latest` without a tag) and prints a
+`[warn]`: such runs are not reproducible. A `registry` other than the lock's
+prefix keeps the lock's digests (a digest is content-addressed, so a copy made
+with `docker buildx imagetools create --tag <registry>/macon-<name>:<tag>
+ghcr.io/marcolo-30/macon-<name>@<digest>` has the same one).
+
+**Built-in images.** `macon/images.lock.yaml` lists each image (`repository`,
+`tag`, `digest`, and the local build: `local`, `context`, `dockerfile`).
+`.github/workflows/images.yml` builds them for `linux/amd64` and `linux/arm64`
+on every `v*` tag (or by hand, `workflow_dispatch` with a tag) and pushes
+`ghcr.io/<owner>/macon-<name>:<tag>` (plus `:latest` on tags); its job summary
+lists every `name@sha256:...`. Then, read-only against the registry:
+
+```bash
+python3 -m macon images lock v0.10.0       # docker buildx imagetools inspect per image; --dry-run
+git commit macon/images.lock.yaml          # the digests the scenarios will use
+python3 -m macon images list scenarios/x.yaml   # the reference and pull policy each image gets
+```
+
+`images lock` writes only when every image resolves to a `sha256:` digest.
+Digests are never typed by hand.
+
+**Your own `build:` images** (`type: container`): with your own `docker login`,
+
+```bash
+python3 -m macon images push scenarios/x.yaml --registry ghcr.io/you \
+    [--platform linux/amd64,linux/arm64] [--tag T] [--dry-run]
+```
+
+runs `docker buildx build --push` per distinct `build:` image of the scenario's
+container apps (to `<registry>/<image name>:<tag>`, default tag the git short
+SHA) and writes the resulting digests to `<spec>.lock.yaml` next to the app spec
+(`<scenario>.lock.yaml` for an inline spec). Commit that file with the scenario.
+`macon up` fails with the command to run when a `build:` image has no entry
+there.
 
 ## 2. Application QoS contract
 
@@ -325,7 +380,7 @@ Each app type declares its components for the agent (`app.conf` format of
 |---|---|---|
 | `ubench` | Microservice graph inspired by µBench (Detti et al.): each service runs an internal job (CPU, memory, I/O or sleep), then calls its downstream services in sequence or in parallel; state size and migrable flag per service. Load with k6 (open model, existing profiles). | simple or composite |
 | `qos-app` | The v0.3 single-service app | simple |
-| `container` | Bring your own app: any images (pinned by digest, or a local `build`), one Deployment + Service per declared component; no Python plug-in. The components export the contract metrics (`apps/sdk/README.md`; Python SDK `apps/sdk/python`). Example `apps/examples/hello.yaml`, scenario `byoa-hello` | simple, graded or composite (computed by the app) |
+| `container` | Bring your own app: any images (pinned by digest, or a `build` directory: local build, or `macon images push` with `images.source: registry`), one Deployment + Service per declared component; no Python plug-in. The components export the contract metrics (`apps/sdk/README.md`; Python SDK `apps/sdk/python`). Example `apps/examples/hello.yaml`, scenario `byoa-hello` | simple, graded or composite (computed by the app) |
 | `onco` | The v0.5 oncology pipeline (MQTT). Its scenario plug-in is on branch `onco` (application-specific work is kept there); `main` keeps the v0.5 compose setup (`apps/onco-pipeline/`) | composite (`onco_app_qos`, exposed as `app_qos`) |
 
 ### `type: container`

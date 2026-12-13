@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 
-from macon import infra, runner, scenario as scenario_mod, topology
+from macon import images, infra, runner, scenario as scenario_mod, topology
 from macon.scenario import ScenarioError, load
 
 
@@ -208,11 +208,14 @@ def parser():
     s = add("report", cmd_report, "per-run QoS, migrations and cost, arms compared by seed (Wilcoxon)")
     s.add_argument("--prometheus", default=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"))
     s.add_argument("--keep-stalled", action="store_true", help="keep runs during which the testbed stalled")
+    images.add_parser(sub)
     return p
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.cmd == "images":
+        return images.main_args(args)
     try:
         sc = infra_scenario(args) if args.cmd == "infra" else load(args.scenario)
     except ScenarioError as e:

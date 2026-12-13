@@ -1,0 +1,48 @@
+# Images of the testbed and where they are published (docs/scenario.md, "Images").
+#
+# One entry per image. `local`, `context` and `dockerfile` are the local build
+# (images.source: local, the k3d emulator: docker build + k3d image import);
+# `repository`, `tag` and `digest` are the published multi-arch image
+# (images.source: registry). .github/workflows/images.yml builds and pushes every
+# entry on a v* tag; then `python3 -m macon images lock <tag>` fills `tag` and
+# `digest` from the registry (read-only: docker buildx imagetools inspect).
+#
+# Digests stay EMPTY until the first publish. Never type one by hand: an empty
+# digest makes manifests use <repository>:<tag> (or :latest) with a warning.
+agent:
+  repository: ghcr.io/marcolo-30/macon-agent
+  tag: ""
+  digest: ""
+  local: macon-agent:dev
+  context: agent
+netprobe:
+  repository: ghcr.io/marcolo-30/macon-netprobe
+  tag: ""
+  digest: ""
+  local: netprobe:dev
+  context: tools/netprobe
+qos-app:
+  repository: ghcr.io/marcolo-30/macon-qos-app
+  tag: ""
+  digest: ""
+  local: qos-app:dev
+  context: apps/qos-app
+ubench:
+  repository: ghcr.io/marcolo-30/macon-ubench
+  tag: ""
+  digest: ""
+  local: ubench:dev
+  context: apps/ubench
+hello:
+  repository: ghcr.io/marcolo-30/macon-hello
+  tag: ""
+  digest: ""
+  local: hello:dev
+  context: apps
+  dockerfile: apps/examples/hello/Dockerfile
+onco-pipeline:
+  repository: ghcr.io/marcolo-30/macon-onco-pipeline
+  tag: ""
+  digest: ""
+  local: onco-pipeline:dev
+  context: apps/onco-pipeline
