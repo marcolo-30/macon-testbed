@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 import macon
-from macon import images, infra, paths, runner, scenario as scenario_mod, topology
+from macon import images, infra, paths, proc, runner, scenario as scenario_mod, topology
 from macon.scenario import ScenarioError, load
 
 
@@ -193,6 +193,15 @@ def cmd_selftest(args):
     return selftest.main(args.scenario, quick=args.quick, clean=args.clean, yes=args.yes, keep=args.keep)
 
 
+def cmd_tools(args):
+    from macon import tools
+    try:
+        return tools.main(args.action, args.names, force=args.force, dry_run=args.dry_run)
+    except (tools.ToolsError, OSError) as e:
+        print(f"ABORTED: {e}", file=sys.stderr)
+        return 1
+
+
 def cmd_init(args):
     from macon import workspace
     workspace.init(args.dir)
@@ -227,16 +236,26 @@ def cmd_stack(args):
 
 
 # Commands that take no scenario: fn(args)
-NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite")
+NO_SCENARIO = ("doctor", "init", "stack", "selftest", "suite", "tools")
 
 
 def parser():
     p = argparse.ArgumentParser(prog="macon", description="MACON testbed scenarios (docs/scenario.md)")
     p.add_argument("--version", action="version", version=f"macon-testbed {macon.__version__}")
+    p.add_argument("-v", "--verbose", action="store_true",
+                   help="show the full output of docker, k3d and compose (default: short progress lines; "
+                        "same as MACON_VERBOSE=1)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("doctor", help="check the prerequisites (PASS / WARN / FAIL; exit 1 on FAIL)")
     s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("tools", help="install the pinned k3d, kubectl and docker buildx without sudo "
+                                     "(install | status)")
+    s.add_argument("action", choices=("install", "status"))
+    s.add_argument("names", nargs="*", help="only these tools (default: all; k3d kubectl buildx)")
+    s.add_argument("--force", action="store_true", help="install: download again even if already installed")
+    s.add_argument("--dry-run", action="store_true", help="install: print what it would download")
+    s.set_defaults(fn=cmd_tools)
     s = sub.add_parser("selftest", help="check everything a run needs, clean leftovers, then one smoke run "
                                         "(PASS / WARN / FAIL; exit 1 on FAIL)")
     s.add_argument("scenario", nargs="?", help="scenario YAML file (default: scenarios/selftest.yaml)")
@@ -322,6 +341,10 @@ def parser():
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.verbose:
+        proc.set_verbose()
+    from macon import tools
+    tools.add_to_path()          # pinned k3d / kubectl of `macon tools install` win
     if args.cmd == "images":
         return images.main_args(args)
     if args.cmd in NO_SCENARIO:

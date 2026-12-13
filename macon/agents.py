@@ -508,7 +508,8 @@ def build(image=DEFAULT_IMAGE, cluster=CLUSTER, scenario=None):
     Deployment's macon/image-id annotation restarts the pods on deploy).
     With a scenario, macon/images.py decides (images.source registry: nothing to build)."""
     from macon import images
-    quiet = lambda cmd: subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)  # noqa: E731
+    from macon import proc
+    quiet = proc.run
     if scenario is not None:
         if not images.ensure(scenario, ["agent"], runner=quiet, quiet=True):
             return None

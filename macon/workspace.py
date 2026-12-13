@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 import macon
-from macon import paths
+from macon import paths, proc
 
 PROJECT = "macon"
 # Example scenarios copied into a new workspace (the rest stay in the package: shipped
@@ -180,10 +180,15 @@ class Stack:
                                  "and run macon there (or set MACON_HOME)")
         cmd = ["docker", "compose", *args]
         kw = {"cwd": self.ws, "text": True}
+        quiet = not capture and not proc.verbose()      # `macon -v` streams compose's output
         if capture:
             kw.update(capture_output=True)
+        elif quiet:
+            kw.update(stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         p = self.run(cmd, **kw)
         if check and p.returncode != 0:
+            if quiet:
+                proc.show_tail(cmd, p.returncode, getattr(p, "stdout", ""))
             raise WorkspaceError(f"docker compose {args[0]} failed (exit {p.returncode})")
         return p
 
@@ -211,6 +216,7 @@ class Stack:
     def up(self, scenario=None, yes=False, cluster=True):
         self.log(f"--- management plane (docker compose, project {PROJECT}, in {self.ws})")
         (self.ws / "results").mkdir(exist_ok=True)
+        self.log("    docker compose up -d (the first time it downloads the images: a few minutes)")
         self.compose("up", "-d")
         self.bootstrap()
         if cluster and scenario is not None:

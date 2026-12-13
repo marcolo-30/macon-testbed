@@ -1,3 +1,3 @@
 """MACON testbed scenario tooling (docs/scenario.md)."""
 
-__version__ = "0.10.2"
+__version__ = "0.10.3"

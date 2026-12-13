@@ -27,7 +27,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-from macon import images, topology
+from macon import images, proc, topology
 from macon.infra import defaults, incluster
 from macon.kube import Kube
 from macon import paths as _paths
@@ -283,8 +283,13 @@ def netem_diff(specs, ip_of, live):
 # --- commands (side effects isolated here) -------------------------------------
 
 def _run(argv, check=True, input=None, capture=True):
-    p = subprocess.run(argv, input=input, text=True, capture_output=capture)
+    """capture=False streams the output only with `macon -v` (macon/proc.py); quiet,
+    a failure shows the output's last lines."""
+    stream = not capture and proc.verbose()
+    p = subprocess.run(argv, input=input, text=True, capture_output=not stream)
     if check and p.returncode != 0:
+        if not capture and not stream:
+            proc.show_tail(argv, p.returncode, (p.stdout or "") + (p.stderr or ""))
         err = (p.stderr or p.stdout or "").strip().splitlines()
         raise RuntimeError(f"{' '.join(argv[:4])} failed: {err[-1] if err else p.returncode}")
     return p
@@ -629,7 +634,7 @@ def up(scenario, yes=False, log=print):
     if full:
         p["config"].parent.mkdir(parents=True, exist_ok=True)
         p["config"].write_text(want["config"])
-        log(f"--- k3d cluster create {cluster} ({len(want['workers'])} workers)")
+        log(f"--- k3d cluster create {cluster} ({len(want['workers'])} workers; takes 1-3 min)")
         _run(["k3d", "cluster", "create", "--config", str(p["config"])], capture=False)
     if full or "kubeconfig" in kinds:
         write_kubeconfig(cluster)

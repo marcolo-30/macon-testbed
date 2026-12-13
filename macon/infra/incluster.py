@@ -95,6 +95,12 @@ def differs(scenario, kube, collector_endpoint):
     scenario, or an older single / per-tier layout) would be deleted.
     """
     docs = render(scenario, collector_endpoint)
+    # kubectl diff cannot dry-run objects whose namespace does not exist yet (a
+    # cluster created but never completed, e.g. `up` interrupted): that is a change.
+    namespaces = {d["metadata"].get("namespace") for d in docs} | {NAMESPACE}
+    for ns in sorted(n for n in namespaces if n):
+        if kube.run(["get", "namespace", ns], check=False).returncode != 0:
+            return True
     p = kube.run(["diff", "-f", "-"], input=yaml.safe_dump_all(docs, sort_keys=False), check=False)
     if p.returncode not in (0, 1):
         raise RuntimeError(f"kubectl diff failed: {(p.stderr or '').strip()}")

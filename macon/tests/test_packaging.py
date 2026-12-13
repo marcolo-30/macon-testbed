@@ -122,6 +122,21 @@ class DoctorTest(unittest.TestCase):
         self.assertTrue(any(l.startswith("FAIL  k3d not found") for l in lines))
         self.assertTrue(any(l.startswith("WARN  curl not found") for l in lines))
 
+    def test_unpinned_tool_version_is_a_warning(self):
+        _, code, lines, _ = self.doctor({"k3d version": (0, "k3d version v5.8.3"),
+                                         "kubectl version": (0, "Client Version: v1.36.1")})
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(any(l.startswith("WARN  k3d: k3d version v5.8.3 (tested: v5.9.0)") for l in lines))
+        self.assertIn("PASS  kubectl: Client Version: v1.36.1", lines)
+        self.assertTrue(any("macon tools install k3d" in l for l in lines))
+
+    def test_buildx_missing_is_a_warning(self):
+        d, code, lines, _ = self.doctor({"docker info": (0, "29.0 16 17179869184"),
+                                         "docker network ls": (0, "macon_default"),
+                                         "docker buildx version": (1, "unknown command")})
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(any(l.startswith("WARN  docker buildx missing") for l in lines))
+
     def test_ports_of_the_running_plane_pass_others_fail(self):
         ps = "0.0.0.0:3000->3000/tcp\n0.0.0.0:4317-4318->4317-4318/tcp\n"
         _, code, lines, _ = self.doctor({"docker ps": (0, ps), "docker info": (0, "29 1 17179869184")},

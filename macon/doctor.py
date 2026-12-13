@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from macon import paths
+from macon import paths, tools
 from macon.infra import defaults
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
@@ -89,6 +89,7 @@ class Doctor:
         self.network = network
         self.out = out
         self.results = []
+        self.tools_lock = tools.load_lock()
         self.docker_mem_mb = None      # Docker's memory (Docker Desktop: the VM), from `docker info`
 
     def add(self, status, what, hint=""):
@@ -108,14 +109,20 @@ class Doctor:
         except ImportError:
             self.add(FAIL, "PyYAML missing", "pip install macon-testbed (or pip install -r macon/requirements.txt)")
 
-    def tool(self, name, version_cmd, hint, status_missing=FAIL):
+    def tool(self, name, version_cmd, hint, status_missing=FAIL, pinned=None):
         if not self.which(name):
             self.add(status_missing, f"{name} not found", hint)
             return False
         code, out = self.run(version_cmd)
         first = out.splitlines()[0] if out else ""
-        self.add(PASS if code == 0 else WARN, f"{name}" + (f": {first}" if first else ""),
-                 "" if code == 0 else f"`{' '.join(version_cmd)}` exited {code}")
+        what = f"{name}" + (f": {first}" if first else "")
+        if code != 0:
+            self.add(WARN, what, f"`{' '.join(version_cmd)}` exited {code}")
+        elif pinned and not tools.is_pinned(self.tools_lock[pinned], out):
+            v = self.tools_lock[pinned]["version"]
+            self.add(WARN, f"{what} (tested: {v})", f"`macon tools install {pinned}` installs {v} (no sudo)")
+        else:
+            self.add(PASS, what)
         return True
 
     def docker(self):
@@ -137,6 +144,12 @@ class Doctor:
             self.add(PASS, f"docker compose v2 ({out.splitlines()[0] if out else '?'})")
         else:
             self.add(FAIL, "docker compose v2 plugin missing", "install the docker-compose-plugin package")
+        code, out = self.run(["docker", "buildx", "version"])
+        if code == 0:
+            self.add(PASS, f"docker buildx ({out.split()[1] if len(out.split()) > 1 else '?'})")
+        else:
+            self.add(WARN, "docker buildx missing: image builds use the deprecated legacy builder",
+                     "`macon tools install buildx` (no sudo)")
         return True
 
     def ports(self, docker_ok):
@@ -199,8 +212,10 @@ class Doctor:
     def check(self):
         self.python()
         docker_ok = self.docker()
-        self.tool("k3d", ["k3d", "version"], "https://k3d.io (needed for the emulated continuum, backend k3d)")
-        self.tool("kubectl", ["kubectl", "version", "--client"], "https://kubernetes.io/docs/tasks/tools/")
+        self.tool("k3d", ["k3d", "version"], "`macon tools install` (pinned, no sudo; needed for the emulated "
+                  "continuum, backend k3d)", pinned="k3d")
+        self.tool("kubectl", ["kubectl", "version", "--client"], "`macon tools install` (pinned, no sudo)",
+                  pinned="kubectl")
         self.tool("curl", ["curl", "--version"], "sudo apt install curl (used by `macon verify`)", WARN)
         self.ports(docker_ok)
         self.memory()

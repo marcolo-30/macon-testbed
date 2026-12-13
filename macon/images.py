@@ -217,7 +217,8 @@ def build_commands(tag, context, cluster, dockerfile=None, quiet=False):
 
 
 def build_local(tag, context, cluster=DEFAULT_CLUSTER, dockerfile=None, runner=None, quiet=False):
-    runner = runner or run
+    from macon import proc
+    runner = runner or proc.run
     for cmd in build_commands(tag, context, cluster, dockerfile, quiet):
         runner(cmd)
 

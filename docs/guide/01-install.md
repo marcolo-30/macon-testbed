@@ -253,7 +253,15 @@ terminal, not in PowerShell, except where it says PowerShell.
 
    **What you should see:** both print versions, and `docker version` has a `Server:` part.
 
-3. k3d and kubectl:
+3. k3d and kubectl. With the `macon` CLI installed (`pip install macon-testbed`),
+   one command installs the tested versions, checks their sha256 and needs no sudo
+   (it also installs docker buildx, the modern image builder):
+
+   ```bash
+   macon tools install
+   ```
+
+   Or by hand:
 
    ```bash
    curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash

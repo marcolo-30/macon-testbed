@@ -1,0 +1,39 @@
+# External CLI tools the testbed drives, pinned (`macon tools install`).
+#
+# The versions are the tested ones (README, "Tested with"). Each sha256 comes from
+# the project's own release checksums, never typed by hand:
+#   k3d:     https://github.com/k3d-io/k3d/releases/download/<version>/checksums.txt
+#   kubectl: https://dl.k8s.io/release/<version>/bin/linux/<arch>/kubectl.sha256
+#   buildx:  https://github.com/docker/buildx/releases/download/<version>/checksums.txt
+# `macon tools install` downloads <url> ({version} and {arch} filled in), checks
+# the sha256 and writes nothing when it does not match.
+#
+# dest: bin = the venv's bin/ (else ~/.local/bin); docker-plugin = Docker's user
+# plugin folder (~/.docker/cli-plugins, or $DOCKER_CONFIG/cli-plugins).
+k3d:
+  version: v5.9.0
+  url: https://github.com/k3d-io/k3d/releases/download/{version}/k3d-linux-{arch}
+  dest: bin
+  file: k3d
+  version_cmd: [k3d, version]
+  sha256:
+    amd64: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    arm64: 03cde5cf23e6e8e67de5a039ecf26e5b85aca82fba3e5d13dadf904cd218a250
+kubectl:
+  version: v1.36.1
+  url: https://dl.k8s.io/release/{version}/bin/linux/{arch}/kubectl
+  dest: bin
+  file: kubectl
+  version_cmd: [kubectl, version, --client]
+  sha256:
+    amd64: 629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7
+    arm64: 59f7ee8e477fae658447607dc3c8790ac17a1b016c01c622c12070e969e2d4e7
+buildx:
+  version: v0.39.0
+  url: https://github.com/docker/buildx/releases/download/{version}/buildx-{version}.linux-{arch}
+  dest: docker-plugin
+  file: docker-buildx
+  version_cmd: [docker, buildx, version]
+  sha256:
+    amd64: 5fb31a097304fbf6dd4038649a0decf32c2b9510e4047acd7d68b9d700c46194
+    arm64: 722cdcdfdd6f3fb943fa1ba75102d057feb18ba72aab93b1b0a8cf2b2b48a25f

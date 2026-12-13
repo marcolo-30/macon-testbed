@@ -51,4 +51,4 @@ include = ["macon", "macon.*"]
 exclude = ["macon.tests", "macon.tests.*"]
 
 [tool.setuptools.package-data]
-macon = ["requirements.txt", "images.lock.yaml"]
+macon = ["requirements.txt", "images.lock.yaml", "tools.lock.yaml"]

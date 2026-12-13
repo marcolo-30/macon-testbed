@@ -11,7 +11,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 
 ## Project status
 
-**Current version:** `v0.10.2` (2026-12-13)
+**Current version:** `v0.10.3` (2026-12-13)
 
 | Tag | Milestone | Status |
 |---|---|---|
@@ -28,6 +28,7 @@ One scenario file (`scenarios/*.yaml`) describes an experiment: the topology, th
 | `v0.10.0` | Packaging: `pip install macon-testbed` (TestPyPI; `macon doctor/init/stack/up/run/report/down`), `macon-agent` library usable on real clusters, multi-arch images on GHCR (`images: {source: registry}`, digests in `macon/images.lock.yaml`) | Done |
 | `v0.10.1` | Agent on SPADE 4.3.0 (upstream slixmpp): the agent image is multi-arch again (amd64 + arm64, e.g. Raspberry Pi); `macon run` fails a run, and stops the series, when an agent pod is missing, restarted or never logged in | Done |
 | `v0.10.2` | `macon selftest` (every prerequisite, the cluster, leftovers of earlier runs, node memory, the agent's tests, one smoke run; `--clean` fixes what it can); `macon suite` runs the paper's experiments for any application, resumes after a stop and checks each step against the expected pattern ([docs/paper-suite.md](docs/paper-suite.md), [docs/reference-results.md](docs/reference-results.md)); `macon up` / `run` refuse leftovers of other scenarios; the µBench example app `ub1` is now `chain` (model `tree-chain-h30`); the oncology app stays in the repo but is no longer in the package | Done |
+| `v0.10.3` | `macon tools install`: the pinned k3d, kubectl and docker buildx without sudo (sha256 checked, versions in `macon/tools.lock.yaml`), `macon doctor` points to it and warns on untested versions; quiet output by default (docker, k3d and compose only show their last lines when they fail; `macon -v` shows everything); an interrupted cluster creation no longer stops `macon selftest --clean` | Done |
 | `v1.0.0` | Several applications and topologies (paper release) | Planned |
 
 > **New here?** Start with the [beginner's guide](docs/guide/README.md): what the testbed is, installing it, a first experiment, and your own scenarios.
@@ -129,7 +130,7 @@ Nodes are identified by labels, not by container names.
 | `continuum/type` | `continuum_type` | Emulated or real | `sim`, `real` |
 | `continuum/parent` | (not exported) | Fog node an edge node hangs from | `fog-1` |
 
-**Tested with:** k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, k6 v2.4.0, SPADE 4.3.0.
+**Tested with:** k3d v5.9.0 (k3s v1.35.5), kubectl v1.36.1, docker buildx v0.39.0, k6 v2.4.0, SPADE 4.3.0 (pinned tools: `macon/tools.lock.yaml`).
 
 **Known limitations**
 
@@ -188,6 +189,15 @@ Install Docker Engine and the Compose plugin from the official Docker docs, and 
 Install Docker Desktop. Everything else (k3d, kubectl) can come from Homebrew: `brew install k3d kubectl`.
 
 ### Installing k3d and kubectl (Linux / WSL)
+
+With the `macon` CLI installed (`pip install macon-testbed`, or `python3 -m macon` in a checkout):
+
+```bash
+macon tools install    # pinned k3d, kubectl and docker buildx, sha256 checked, no sudo
+macon tools status
+```
+
+They go to the venv's `bin/` (else `~/.local/bin`; buildx to `~/.docker/cli-plugins`). By hand instead:
 
 ```bash
 curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash

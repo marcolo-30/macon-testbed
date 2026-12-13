@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from macon import images, paths
+from macon import images, paths, proc
 
 CLUSTER = "continuum"
 APP_IMAGE = "qos-app:dev"
@@ -67,8 +67,8 @@ def tree_sha(directory):
 
 
 def run(cmd):
-    """Default command runner: streams output, raises on failure."""
-    subprocess.run(cmd, check=True)
+    """Default command runner: quiet unless `macon -v` (macon/proc.py), raises on failure."""
+    proc.run(cmd)
 
 
 class Workloads:

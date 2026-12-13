@@ -85,16 +85,12 @@ noisy: nothing else competes with the nodes for the host's CPU.
 sudo usermod -aG docker $USER      # log out and in again, so `docker` works without sudo
 docker run --rm hello-world        # must print "Hello from Docker!"
 
-# k3d and kubectl (tested: k3d v5.9.0, kubectl v1.36.1)
-curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
-sudo snap install kubectl --classic
-
 # Python 3.10 or newer, venv and tmux
 sudo apt-get install -y python3-venv tmux curl
 ```
 
-**What you should see:** `docker version`, `k3d version`, `kubectl version --client`
-and `python3 --version` (3.10+) all print a version.
+**What you should see:** `docker version` and `python3 --version` (3.10+) print a
+version. k3d, kubectl and docker buildx come in section 2 (`macon tools install`).
 
 ### Keep the server awake and quiet
 
@@ -107,8 +103,7 @@ from every arm, and too many dropped seeds stop the suite.
 - Do not run other heavy jobs on the server while the suite runs.
 
 **If it fails:** `permission denied ... docker.sock` means you did not log out and
-in after `usermod`. `k3d: command not found`: the install script puts it in
-`/usr/local/bin`; check that it is in your `PATH`.
+in after `usermod`. `k3d: command not found`: install it with `macon tools install` (section 2).
 
 ---
 
@@ -118,8 +113,9 @@ in after `usermod`. `k3d: command not found`: the install script puts it in
 python3 -m venv ~/macon-venv
 source ~/macon-venv/bin/activate          # do this in every new terminal
 pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ \
-    macon-testbed==0.10.2
-macon --version                           # macon-testbed 0.10.2
+    macon-testbed==0.10.3
+macon --version                           # macon-testbed 0.10.3
+macon tools install                       # k3d, kubectl and docker buildx (tested versions, no sudo)
 
 macon init ~/macon-ws                     # your workspace: compose.yaml, .env (new secrets), scenarios/
 cd ~/macon-ws                             # run every macon command from here
@@ -445,6 +441,8 @@ every number. **Do not include** `.env` (passwords) or `infra/.generated/`
 
 | Symptom | Cause / fix |
 |---|---|
+| A command failed and shows only its last lines (`macon -v` shows everything) | macon keeps the output of docker, k3d and compose quiet. Run the same command again as `macon -v <command> ...` to see all of it |
+| `docker buildx missing` (doctor) or `DEPRECATED: The legacy builder` | `macon tools install buildx` |
 | `ABORTED: cluster change needed: re-run with --yes` | Use `macon suite run ... --yes`, or `macon selftest --clean` |
 | `leftovers of earlier runs or other scenarios` | Something else is deployed in the cluster: `macon selftest --clean` lists and removes it |
 | `rollout failed: timed out waiting for the condition` | A node is out of memory (usually leftovers) or your image does not start: `macon selftest --quick`, then `kubectl get pods -A -o wide` (kubeconfig: `export KUBECONFIG=~/macon-ws/infra/.generated/kubeconfig-continuum.yaml`) |

@@ -15,12 +15,11 @@ here is pure except build() and run().
 import importlib.util
 import json
 import math
-import subprocess
 from pathlib import Path
 
 import yaml
 
-from macon import paths
+from macon import paths, proc
 
 REPO = paths.REPO   # the checkout root; kept for compatibility: use macon.paths
 CLUSTER = "continuum"
@@ -251,7 +250,7 @@ def k6_job(app, target_url, sched, run_id, extra_env=None):
 
 # --- side effects ---------------------------------------------------------------------
 def run(cmd):
-    subprocess.run(cmd, check=True)
+    proc.run(cmd)                 # quiet unless `macon -v` (macon/proc.py)
 
 
 def build_image(context, tag, cluster=CLUSTER, dockerfile=None):

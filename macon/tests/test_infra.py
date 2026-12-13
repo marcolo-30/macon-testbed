@@ -333,6 +333,29 @@ class InCluster(unittest.TestCase):
                                           "daemonset.apps/otel-agent-edge-1\ndaemonset.apps/otel-agent-edge-9\n")
         self.assertEqual(incluster.stale_daemonsets(sc, kube), ["otel-agent", "otel-agent-edge-9"])
 
+    def test_missing_namespace_differs_without_kubectl_diff(self):
+        # an interrupted `up`: the cluster exists, the observability namespace does not yet
+        sc = small()
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            missing = args[:2] == ["get", "namespace"] and args[2] == incluster.NAMESPACE
+            return mock.Mock(returncode=1 if missing else 0, stdout="", stderr="")
+        kube = mock.Mock(run=run)
+        self.assertTrue(incluster.differs(sc, kube, defaults.K3D_COLLECTOR))
+        self.assertNotIn("diff", [a[0] for a in calls])
+
+    def test_existing_namespaces_use_kubectl_diff(self):
+        sc = small()
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        self.assertFalse(incluster.differs(sc, mock.Mock(run=run), defaults.K3D_COLLECTOR))
+        self.assertIn(["diff", "-f", "-"], calls)
+
 
 class Counts(unittest.TestCase):
     def test_from_counts_equals_current_7(self):
